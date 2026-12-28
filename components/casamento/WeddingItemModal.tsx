@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import toast from "react-hot-toast";
+import { getLocalTodayDateString } from "@/utils/dates";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Button } from "@/components/ui/Button";
@@ -59,7 +60,7 @@ export function WeddingItemModal({
       setTotalAmountInput("");
       setStatus("closed");
       setInstallmentsCount(1);
-      setFirstDueDate(new Date().toISOString().split("T")[0]);
+      setFirstDueDate(getLocalTodayDateString());
       setNotes("");
     }
   }, [itemToEdit, isOpen]);
@@ -122,7 +123,7 @@ export function WeddingItemModal({
           status,
           notes: notes.trim() || null,
           installmentsCount: installmentsCount > 1 ? installmentsCount : 1,
-          firstDueDate: firstDueDate || new Date().toISOString().split("T")[0],
+          firstDueDate: firstDueDate || getLocalTodayDateString(),
         });
 
         if (!res.success) {
@@ -226,6 +227,7 @@ export function WeddingItemModal({
                 value={totalAmountInput}
                 onChange={(e) => handleCurrencyChange(e.target.value)}
                 placeholder="0,00"
+                inputMode="decimal"
                 className="pl-9 font-semibold tabular"
                 required
               />

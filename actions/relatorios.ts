@@ -8,8 +8,10 @@ import {
   transactions,
 } from "@/lib/db/schema";
 import { requireUser } from "@/lib/session";
-import { and, desc, eq, like, or } from "drizzle-orm";
-import { getLocalDateParts, getLocalCurrentMonthString } from "@/utils/dates";
+import { and, desc, eq, isNull, like, or } from "drizzle-orm";
+import { getLocalCurrentMonthString } from "@/utils/dates";
+import { getAccountBalanceCents, isConsumptionExpense } from "@/utils/finance";
+import { getAverageMonthlyCents } from "@/utils/recurrences";
 
 export interface CategorySpending {
   categoryId: string;
@@ -152,7 +154,7 @@ export async function getSpendingAnalyticsAction(
   const userCategories = await db
     .select()
     .from(categories)
-    .where(or(eq(categories.userId, user.id), eq(categories.userId, "")));
+    .where(or(eq(categories.userId, user.id), isNull(categories.userId)));
 
   const categoryMap = new Map(userCategories.map((c) => [c.id, c]));
 
@@ -168,8 +170,8 @@ export async function getSpendingAnalyticsAction(
     )
     .orderBy(desc(transactions.date));
 
-  const expenseTxs = monthTxs.filter((t) => t.type === "expense");
-  const incomeTxs = monthTxs.filter((t) => t.type === "income");
+  const expenseTxs = monthTxs.filter(isConsumptionExpense);
+  const incomeTxs = monthTxs.filter((t) => t.type === "income" && t.status === "paid");
 
   const totalExpenseCents = expenseTxs.reduce((sum, t) => sum + t.amountCents, 0);
   const totalIncomeCents = incomeTxs.reduce((sum, t) => sum + t.amountCents, 0);
@@ -275,10 +277,7 @@ export async function getSpendingAnalyticsAction(
     const label = `${formattedShort}/${String(y).slice(-2)}`;
 
     const pastTxs = await db
-      .select({
-        type: transactions.type,
-        amountCents: transactions.amountCents,
-      })
+      .select()
       .from(transactions)
       .where(
         and(
@@ -290,8 +289,8 @@ export async function getSpendingAnalyticsAction(
     let expSum = 0;
     let incSum = 0;
     for (const t of pastTxs) {
-      if (t.type === "expense") expSum += t.amountCents;
-      else if (t.type === "income") incSum += t.amountCents;
+      if (isConsumptionExpense(t)) expSum += t.amountCents;
+      else if (t.type === "income" && t.status === "paid") incSum += t.amountCents;
     }
 
     monthlyTrends.push({
@@ -314,30 +313,14 @@ export async function getSpendingAnalyticsAction(
     .where(and(eq(bankAccounts.userId, user.id), eq(bankAccounts.archived, false)));
 
   const allPaidTransactions = await db
-    .select({
-      type: transactions.type,
-      amountCents: transactions.amountCents,
-      bankAccountId: transactions.bankAccountId,
-      transferToAccountId: transactions.transferToAccountId,
-    })
+    .select()
     .from(transactions)
     .where(and(eq(transactions.userId, user.id), eq(transactions.status, "paid")));
 
-  let currentBalanceCents = 0;
-  for (const acc of userAccounts) {
-    let balance = acc.initialBalanceCents;
-    for (const tx of allPaidTransactions) {
-      if (tx.bankAccountId === acc.id) {
-        if (tx.type === "income") balance += tx.amountCents;
-        else if (tx.type === "expense") balance -= tx.amountCents;
-        else if (tx.type === "transfer") balance -= tx.amountCents;
-      }
-      if (tx.type === "transfer" && tx.transferToAccountId === acc.id) {
-        balance += tx.amountCents;
-      }
-    }
-    currentBalanceCents += balance;
-  }
+  const currentBalanceCents = userAccounts.reduce(
+    (sum, acc) => sum + getAccountBalanceCents(acc, allPaidTransactions),
+    0
+  );
 
   // Busca recorrências ativas do usuário para embasar a média fixa
   const userRecurrences = await db
@@ -348,8 +331,9 @@ export async function getSpendingAnalyticsAction(
   let recurringIncomeCents = 0;
   let recurringExpenseCents = 0;
   for (const rec of userRecurrences) {
-    if (rec.type === "income") recurringIncomeCents += rec.amountCents;
-    else if (rec.type === "expense") recurringExpenseCents += rec.amountCents;
+    const monthlyCents = getAverageMonthlyCents(rec, activeMonth);
+    if (rec.type === "income") recurringIncomeCents += monthlyCents;
+    else if (rec.type === "expense") recurringExpenseCents += monthlyCents;
   }
 
   // Média ponderada histórica de receitas e despesas

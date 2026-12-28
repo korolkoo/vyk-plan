@@ -2,6 +2,9 @@
 
 import React, { useState, useEffect } from "react";
 import toast from "react-hot-toast";
+import { parseMoneyToCents } from "@/utils/money";
+import { getLocalTodayDateString } from "@/utils/dates";
+import { parseExemptMonths } from "@/utils/recurrences";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -69,7 +72,7 @@ export function RecurrenceModal({
   const [categories, setCategories] = useState<Category[]>([]);
 
   useEffect(() => {
-    setStartDate(new Date().toISOString().split("T")[0]);
+    setStartDate(getLocalTodayDateString());
 
     if (isOpen) {
       getAccountsAction().then((accs) => {
@@ -102,7 +105,7 @@ export function RecurrenceModal({
           setSelectedDays(recurrenceToEdit.applicableDays.split(",").map(Number));
         }
         if (recurrenceToEdit.exemptMonths) {
-          setExemptMonths(recurrenceToEdit.exemptMonths.split(",").map(Number));
+          setExemptMonths(parseExemptMonths(recurrenceToEdit.exemptMonths).months);
         }
       } else {
         setDescription("");
@@ -142,22 +145,20 @@ export function RecurrenceModal({
     let dailyRateCents: number | null = null;
 
     if (calculationMode === "per_day") {
-      const normalizedDaily = dailyRate.replace(/\./g, "").replace(",", ".");
-      const parsedDaily = parseFloat(normalizedDaily);
-      if (isNaN(parsedDaily) || parsedDaily <= 0) {
+      const parsedDailyCents = parseMoneyToCents(dailyRate);
+      if (parsedDailyCents === null || parsedDailyCents <= 0) {
         toast.error("Informe um valor por dia válido");
         return;
       }
-      dailyRateCents = Math.round(parsedDaily * 100);
+      dailyRateCents = parsedDailyCents;
       amountCents = dailyRateCents; // Base
     } else {
-      const normalizedAmount = amount.replace(/\./g, "").replace(",", ".");
-      const parsedAmount = parseFloat(normalizedAmount);
-      if (isNaN(parsedAmount) || parsedAmount <= 0) {
+      const parsedAmountCents = parseMoneyToCents(amount);
+      if (parsedAmountCents === null || parsedAmountCents <= 0) {
         toast.error("Informe um valor válido maior que zero");
         return;
       }
-      amountCents = Math.round(parsedAmount * 100);
+      amountCents = parsedAmountCents;
     }
 
     let dayNum = 0;
@@ -303,6 +304,7 @@ export function RecurrenceModal({
             <Input
               label="Valor Mensal (R$)"
               placeholder="0,00"
+              inputMode="decimal"
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               leftAddon={<span className="font-bold text-foreground">R$</span>}

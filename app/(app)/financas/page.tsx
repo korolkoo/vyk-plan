@@ -8,10 +8,13 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { MoneyText } from "@/components/ui/MoneyText";
 import { QuickTransactionModal } from "@/components/financas/QuickTransactionModal";
+import { ChooseAccountModal } from "@/components/financas/ChooseAccountModal";
 import { SalaryRecordModal } from "@/components/financas/SalaryRecordModal";
 import { SpendingAnalyticsView } from "@/components/financas/SpendingAnalyticsView";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { getLocalCurrentMonthString } from "@/utils/dates";
+import { getCashFlowTotals } from "@/utils/finance";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
 import {
   getTransactionsAction,
   toggleTransactionStatusAction,
@@ -118,6 +121,8 @@ export default function FinancasPage() {
     loadData();
   }, [loadData]);
 
+  useOnDataRefresh(loadData);
+
   // Navegação entre meses
   const handlePrevMonth = () => {
     if (!currentMonth) return;
@@ -138,9 +143,18 @@ export default function FinancasPage() {
   };
 
   // Alterna status pago/pendente
+  const [transactionWithoutAccount, setTransactionWithoutAccount] = useState<{
+    id: string;
+    description: string;
+  } | null>(null);
+
   const handleToggleStatus = async (id: string) => {
     try {
       const res = await toggleTransactionStatusAction(id);
+      if (res.needsAccount) {
+        setTransactionWithoutAccount(transactions.find((t) => t.id === id) ?? null);
+        return;
+      }
       toast.success(
         res.newStatus === "paid" ? "Marcado como pago!" : "Marcado como pendente!"
       );
@@ -187,13 +201,8 @@ export default function FinancasPage() {
   });
 
   // Totais do mês
-  const totalIncomeCents = transactions
-    .filter((tx) => tx.type === "income" && tx.status === "paid")
-    .reduce((sum, tx) => sum + tx.amountCents, 0);
-
-  const totalExpenseCents = transactions
-    .filter((tx) => tx.type === "expense" && tx.status === "paid")
-    .reduce((sum, tx) => sum + tx.amountCents, 0);
+  const { incomePaidCents: totalIncomeCents, expensePaidCents: totalExpenseCents } =
+    getCashFlowTotals(transactions);
 
   const monthBalanceCents = totalIncomeCents - totalExpenseCents;
 
@@ -728,6 +737,14 @@ export default function FinancasPage() {
         onSuccess={loadData}
         recordToEdit={salaryToEdit}
       />
+
+      {transactionWithoutAccount && (
+        <ChooseAccountModal
+          transaction={transactionWithoutAccount}
+          onClose={() => setTransactionWithoutAccount(null)}
+          onSuccess={loadData}
+        />
+      )}
 
       {/* Modal In-App de Confirmação de Exclusão de Transação */}
       {transactionToDelete && (

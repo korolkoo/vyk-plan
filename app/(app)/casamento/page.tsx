@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
 import {
   calculatePercentage,
   formatCurrency,
@@ -53,7 +54,7 @@ export default function CasamentoPage() {
   // Accordion de parcelas por item
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
       const res = await getWeddingDataAction();
@@ -65,11 +66,13 @@ export default function CasamentoPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
+
+  useOnDataRefresh(loadData);
 
   const handleToggleInstallment = async (installmentId: string, currentPaid: boolean) => {
     try {

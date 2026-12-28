@@ -39,6 +39,7 @@ import {
   Settings2,
 } from "lucide-react";
 import toast from "react-hot-toast";
+import { getLocalTodayDateString } from "@/utils/dates";
 import { CompanySettingsModal } from "@/components/empresa/CompanySettingsModal";
 
 export default function EmpresaPage() {
@@ -79,7 +80,7 @@ export default function EmpresaPage() {
   };
 
   useEffect(() => {
-    setFundDate(new Date().toISOString().split("T")[0]);
+    setFundDate(getLocalTodayDateString());
     loadData();
   }, []);
 
@@ -522,6 +523,7 @@ export default function EmpresaPage() {
                 value={fundAmount}
                 onChange={(e) => handleCurrencyChange(e.target.value, setFundAmount)}
                 placeholder="0,00"
+                inputMode="decimal"
                 className="pl-9 font-semibold tabular"
                 required
                 autoFocus
@@ -630,6 +632,7 @@ export default function EmpresaPage() {
                 value={costAmount}
                 onChange={(e) => handleCurrencyChange(e.target.value, setCostAmount)}
                 placeholder="0,00"
+                inputMode="decimal"
                 className="pl-9 font-semibold tabular"
                 required
               />

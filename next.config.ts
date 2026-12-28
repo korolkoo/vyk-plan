@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // O AGENTS.md é escrito à mão: impede o Next de acrescentar blocos automáticos nele
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

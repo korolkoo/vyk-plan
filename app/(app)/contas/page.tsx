@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
 import { getAccountsAction } from "@/actions/contas";
 import type { BankAccountWithBalance } from "@/types/types";
 import { Card, CardContent } from "@/components/ui/Card";
@@ -15,7 +16,7 @@ export default function ContasPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [accountToEdit, setAccountToEdit] = useState<BankAccountWithBalance | null>(null);
 
-  const loadAccounts = async () => {
+  const loadAccounts = useCallback(async () => {
     try {
       setIsLoading(true);
       const data = await getAccountsAction();
@@ -25,11 +26,13 @@ export default function ContasPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadAccounts();
-  }, []);
+  }, [loadAccounts]);
+
+  useOnDataRefresh(loadAccounts);
 
   const totalBalance = accounts.reduce(
     (acc, b) => acc + b.currentBalanceCents,

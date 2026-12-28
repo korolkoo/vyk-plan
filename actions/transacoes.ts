@@ -2,10 +2,20 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { categories, goalContributions, transactions, weddingFundEntries } from "@/lib/db/schema";
+import { bankAccounts, recurrences, transactions } from "@/lib/db/schema";
+import { findRelatedInvoiceId, syncInvoiceStatus } from "@/lib/invoices";
+import {
+  assertGoalOwner,
+  createGoalWithdrawal,
+  deleteTransactionLinks,
+  syncWeddingFundEntry,
+  updateGoalWithdrawal,
+} from "@/lib/transaction-links";
 import { requireUser } from "@/lib/session";
-import { and, desc, eq, like, SQL } from "drizzle-orm";
+import { SQL, and, desc, eq, isNull, like } from "drizzle-orm";
 import { getLocalTodayDateString } from "@/utils/dates";
+import { isCardPurchase } from "@/utils/finance";
+import { joinExemptMonths, parseExemptMonths } from "@/utils/recurrences";
 import type {
   Transaction,
   TransactionSource,
@@ -68,6 +78,18 @@ export async function getTransactionsAction(filters?: {
   }));
 }
 
+async function assertAccountsOwner(ids: (string | null | undefined)[], userId: string) {
+  for (const id of ids) {
+    if (!id) continue;
+    const [account] = await db
+      .select({ id: bankAccounts.id })
+      .from(bankAccounts)
+      .where(and(eq(bankAccounts.id, id), eq(bankAccounts.userId, userId)))
+      .limit(1);
+    if (!account) throw new Error("Conta bancária não encontrada.");
+  }
+}
+
 /**
  * Cria uma nova transação financeira no banco Neon.
  * Regra do produto: se a categoria tiver a systemKey "wedding",
@@ -101,6 +123,18 @@ export async function createTransactionAction(data: {
     throw new Error("A data do lançamento é obrigatória.");
   }
 
+  if (data.type === "transfer") {
+    if (!data.bankAccountId || !data.transferToAccountId) {
+      throw new Error("Escolha a conta de origem e a de destino.");
+    }
+    if (data.bankAccountId === data.transferToAccountId) {
+      throw new Error("A conta de destino deve ser diferente da conta de origem.");
+    }
+  }
+
+  await assertAccountsOwner([data.bankAccountId, data.transferToAccountId], user.id);
+  if (data.linkedGoalId) await assertGoalOwner(data.linkedGoalId, user.id);
+
   const id = "tx_" + Math.random().toString(36).substring(2, 10);
   const today = getLocalTodayDateString();
   const defaultStatus: TransactionStatus = data.date > today ? "pending" : "paid";
@@ -124,39 +158,21 @@ export async function createTransactionAction(data: {
     notes: data.notes?.trim() || null,
   });
 
-  // 2. Se a categoria for a de Casamento, cria o aporte vinculado no casamento
+  // 2. Reflete no casamento e na meta, se for o caso
+  const created = {
+    id,
+    amountCents: Math.round(data.amountCents),
+    date: data.date,
+    description: data.description.trim(),
+  };
   if (data.categoryId) {
-    const [cat] = await db
-      .select()
-      .from(categories)
-      .where(eq(categories.id, data.categoryId))
-      .limit(1);
-
-    if (cat?.systemKey === "wedding") {
-      const fundEntryId = "wfe_" + Math.random().toString(36).substring(2, 10);
-      await db.insert(weddingFundEntries).values({
-        id: fundEntryId,
-        amountCents: Math.round(data.amountCents),
-        date: data.date,
-        note: data.description.trim(),
-        linkedTransactionId: id,
-      });
-    }
+    await syncWeddingFundEntry({ ...created, categoryId: data.categoryId });
   }
-
-  // 3. Se foi indicado para pagar com recursos de uma Meta, desconta/amortiza da meta
   if (data.linkedGoalId && data.type === "expense") {
-    const withdrawId = "gcontrib_w_" + Math.random().toString(36).substring(2, 10);
-    await db.insert(goalContributions).values({
-      id: withdrawId,
-      goalId: data.linkedGoalId,
-      amountCents: -Math.abs(Math.round(data.amountCents)),
-      date: data.date,
-      note: `[Despesa vinculada: ${id}] ${data.description.trim()}`,
-    });
+    await createGoalWithdrawal(data.linkedGoalId, created);
   }
 
-  // 4. Revalida todas as rotas impactadas
+  // 3. Revalida todas as rotas impactadas
   revalidatePath("/financas");
   revalidatePath("/contas");
   revalidatePath("/casamento");
@@ -170,8 +186,12 @@ export async function createTransactionAction(data: {
 /**
  * Alterna o status de um lançamento entre 'paid' e 'pending'.
  * Se for uma previsão confirmada, também desativa isForecast.
+ * Um lançamento sem conta não mudaria nenhum saldo, então pede a conta antes de confirmar.
  */
-export async function toggleTransactionStatusAction(id: string) {
+export async function toggleTransactionStatusAction(
+  id: string,
+  bankAccountId?: string
+): Promise<{ newStatus: TransactionStatus; needsAccount?: boolean }> {
   const user = await requireUser();
 
   const [tx] = await db
@@ -185,22 +205,44 @@ export async function toggleTransactionStatusAction(id: string) {
   }
 
   const newStatus: TransactionStatus = tx.status === "paid" ? "pending" : "paid";
+  const missingAccount = newStatus === "paid" && !tx.bankAccountId && !isCardPurchase(tx);
+  if (missingAccount && !bankAccountId) return { newStatus: "pending", needsAccount: true };
+  if (missingAccount) await assertAccountsOwner([bankAccountId], user.id);
+
   const newForecast = newStatus === "paid" ? false : tx.isForecast;
+  const relatedInvoiceId = await findRelatedInvoiceId(tx);
 
   await db
     .update(transactions)
     .set({
       status: newStatus,
       isForecast: newForecast,
+      ...(missingAccount && { bankAccountId }),
     })
     .where(and(eq(transactions.id, id), eq(transactions.userId, user.id)));
+
+  // Guarda a conta na regra para não perguntar de novo todo mês
+  if (missingAccount && tx.recurrenceId) {
+    await db
+      .update(recurrences)
+      .set({ bankAccountId })
+      .where(
+        and(
+          eq(recurrences.id, tx.recurrenceId),
+          eq(recurrences.userId, user.id),
+          isNull(recurrences.bankAccountId)
+        )
+      );
+  }
+
+  if (relatedInvoiceId) await syncInvoiceStatus(user.id, relatedInvoiceId);
 
   revalidatePath("/financas");
   revalidatePath("/contas");
   revalidatePath("/calendario");
   revalidatePath("/");
 
-  return { success: true, newStatus };
+  return { newStatus };
 }
 
 /**
@@ -240,23 +282,25 @@ export async function updateTransactionAction(
   if (data.bankAccountId !== undefined) updates.bankAccountId = data.bankAccountId;
   if (data.notes !== undefined) updates.notes = data.notes?.trim() || null;
 
-  await db
+  // Previsão ajustada à mão deixa de ser recalculada pela recorrência
+  const wasAdjusted =
+    (data.amountCents !== undefined && Math.round(data.amountCents) !== tx.amountCents) ||
+    (data.description !== undefined && data.description.trim() !== tx.description);
+  if (tx.isForecast && wasAdjusted) updates.isForecast = false;
+
+  await assertAccountsOwner([data.bankAccountId], user.id);
+  const relatedInvoiceId = await findRelatedInvoiceId(tx);
+
+  const [updated] = await db
     .update(transactions)
     .set(updates)
-    .where(and(eq(transactions.id, id), eq(transactions.userId, user.id)));
+    .where(and(eq(transactions.id, id), eq(transactions.userId, user.id)))
+    .returning();
 
-  // Atualiza aporte de casamento se houver
-  const linkedUpdates: Record<string, unknown> = {};
-  if (data.amountCents !== undefined) linkedUpdates.amountCents = Math.round(data.amountCents);
-  if (data.date !== undefined) linkedUpdates.date = data.date;
-  if (data.description !== undefined) linkedUpdates.note = data.description.trim();
-
-  if (Object.keys(linkedUpdates).length > 0) {
-    await db
-      .update(weddingFundEntries)
-      .set(linkedUpdates)
-      .where(eq(weddingFundEntries.linkedTransactionId, id));
-  }
+  // Reflete a mudança no casamento, na meta e na fatura
+  await syncWeddingFundEntry(updated);
+  await updateGoalWithdrawal(updated);
+  if (relatedInvoiceId) await syncInvoiceStatus(user.id, relatedInvoiceId);
 
   revalidatePath("/financas");
   revalidatePath("/contas");
@@ -284,20 +328,32 @@ export async function deleteTransactionAction(id: string) {
     throw new Error("Lançamento não encontrado.");
   }
 
-  // Remove aporte vinculado no casamento se houver
-  await db
-    .delete(weddingFundEntries)
-    .where(eq(weddingFundEntries.linkedTransactionId, id));
+  const relatedInvoiceId = await findRelatedInvoiceId(tx);
+  await deleteTransactionLinks(id);
 
-  // Remove resgate vinculado a meta se houver
-  await db
-    .delete(goalContributions)
-    .where(like(goalContributions.note, `%[Despesa vinculada: ${id}]%`));
+  // Conta fixa: marca o mês na recorrência para a previsão não ser criada de novo
+  if (tx.recurrenceId) {
+    const forecastMonth = tx.id.match(/_(\d{4}-\d{2})$/)?.[1] ?? tx.date.slice(0, 7);
+    const [rule] = await db
+      .select()
+      .from(recurrences)
+      .where(and(eq(recurrences.id, tx.recurrenceId), eq(recurrences.userId, user.id)))
+      .limit(1);
+    if (rule) {
+      const { months, skipped } = parseExemptMonths(rule.exemptMonths);
+      await db
+        .update(recurrences)
+        .set({ exemptMonths: joinExemptMonths(months, [...skipped, forecastMonth]) })
+        .where(eq(recurrences.id, rule.id));
+    }
+  }
 
   // Remove o lançamento
   await db
     .delete(transactions)
     .where(and(eq(transactions.id, id), eq(transactions.userId, user.id)));
+
+  if (relatedInvoiceId) await syncInvoiceStatus(user.id, relatedInvoiceId);
 
   revalidatePath("/financas");
   revalidatePath("/contas");

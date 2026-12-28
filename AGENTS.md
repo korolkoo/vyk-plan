@@ -3,7 +3,7 @@
 > **LEIA ANTES DE QUALQUER AÇÃO.** Este arquivo é a fonte da verdade do projeto.
 > Atualize a seção **Status Atual** e o **Changelog** ao final de cada etapa concluída.
 
-Última atualização: 2026-11-02 — Inteligência de Gastos (Dashboards Onde/Quando/Categorias), Status Pendente Automático para Datas Futuras e Faturas Consolidadas em Pendentes.
+Última atualização: 2026-12-28 — Correção dos valores que não fechavam com o banco, testes de cálculo e atualização de segurança.
 
 
 ---
@@ -265,12 +265,47 @@ Decisões de regra (2026-10-22 e 2026-10-24):
     - O módulo do Casamento foi integrado à gaveta "Mais" com seu selo de destaque "2 noivos".
     - Grade do calendário ajustada para telas mobile com células de `min-h-[64px]`, cabeçalho com iniciais dos dias (`D, S, T, Q, Q, S, S`) e dots coloridos com efeito luminoso para cada categoria de evento.
 
+- [x] Correção de valores e segurança (2026-12-28, branch `fix/valores-e-seguranca`): ver Changelog.
+  Testado com `npm test` e com as Server Actions em um Postgres temporário. Conferido também no navegador (celular) com uma cópia local dos dados, sem gravar no banco.
+- [ ] Nova UI/UX com foco no celular, logo nova e cores da marca (em outra branch, após aprovação da proposta).
+
+### Regras de cálculo (fonte única: `utils/finance.ts`)
+- **Banco** (saldo, "Despesas pagas"): a compra no cartão só conta quando a fatura é paga.
+- **Consumo** (relatórios): conta a compra na data dela e ignora o pagamento da fatura.
+- **Fatura atual**: definida pela data de fechamento, nunca por "a primeira aberta".
+- **A pagar do cartão**: fatura atual + atrasadas, menos o que já foi pago. Parcelas futuras só ocupam limite.
+- Valores digitados passam sempre por `parseMoneyToCents` (`utils/money.ts`); datas de hoje por `getLocalTodayDateString`.
+- `recurrences.exemptMonths` aceita `1` (todo janeiro) e `2026-12` (previsão excluída só naquele mês).
+- Telas que mostram valores usam `useOnDataRefresh` para atualizar após o botão "+".
+
+### Reserva do casamento (decisão de 2026-12-28)
+- O dinheiro fica na poupança de cada um. A reserva só marca que uma porcentagem dessas poupanças é do casamento.
+- Cada pessoa desconta do "livre" a sua parte, proporcional às próprias poupanças/investimentos (`getWeddingShareCents`).
+- As parcelas do casamento saem da reserva: parcela paga diminui a reserva e não muda o percentual garantido.
+
+### Banco de dados
+- **Nunca** testar no banco real. Só abrir o app já grava (previsões no calendário e em Finanças, faturas em Cartões).
+- Antes de publicar mudanças que gravam dados, criar uma branch de backup no Neon.
+
 ### Perguntas pendentes
-- Nenhuma no momento. Projeto V1 refinado, 100% testado no navegador e pronto para deploy na Vercel!
+- Nenhuma no momento.
 
 ---
 
 ## 10. Changelog
+
+- **2026-12-28** — Valores que não fechavam com o banco e segurança:
+  - **Digitação**: `12.50` virava R$ 1.250,00. Ponto e vírgula agora funcionam em todos os formulários.
+  - **Cartões**: compras contavam duas vezes (compra + fatura), a fatura "atual" podia ser a errada e era possível pagar em dobro. Excluir um pagamento reabre a fatura.
+  - **Recorrências**: valor editado e previsão excluída não voltam mais; previsões não duplicam.
+  - **Calendário**: parcela do casamento era marcada ao contrário; total do mês não repete compra, fatura e pagamento.
+  - **Casamento e metas**: aporte vinculado a lançamento não é mais descontado duas vezes; compra no cartão paga com meta desconta da meta.
+  - **Captura Banrisul**: "vithoria" sem acento encontra a Vithória, usuário desconhecido retorna erro, e notificação repetida é ignorada. Lançamento reconhecido entra no saldo na hora.
+  - **Contas fixas sem conta bancária**: marcar como pago não mudava nenhum saldo. Agora o app pergunta a conta e guarda na recorrência.
+  - **Previsões antigas**: navegar por meses passados não cria mais contas atrasadas.
+  - **Datas**: após as 21h o app já considerava o dia seguinte em várias telas.
+  - **Seed**: não apaga mais usuários nem tem senha padrão. Só cria quem falta.
+  - **Pacotes**: Next.js 16.5.3 e Better Auth 1.7.32. Testes de cálculo em `tests/` (`npm test`).
 
 - **2026-11-02** — Business Intelligence (BI) Sênior com Recharts & Projeções Preditivas (6M, 1A, 2A):
   - **Status Pendente Automático para Datas Futuras & Seletor Visual**: Transações criadas para dias futuros (`date > today` no fuso de Brasília) agora assumem status `"pending"` automaticamente em vez de entrarem como liquidadas, garantindo que sejam contabilizadas imediatamente no painel de "A PAGAR (PENDENTES)" e no calendário até serem quitadas. Adicionado seletor visual e intuitivo no modal rápido (`QuickTransactionModal`) para alternar manualmente entre "Pago (Liquidado)" e "A Pagar (Pendente)".

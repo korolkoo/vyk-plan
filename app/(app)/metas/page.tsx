@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
 import { calculatePercentage, formatCurrency, formatDate } from "@/utils/format";
 import { Card, CardContent } from "@/components/ui/Card";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -47,7 +48,7 @@ export default function MetasPage() {
   const [contributeMode, setContributeMode] = useState<"deposit" | "withdraw">("deposit");
   const [detailsGoal, setDetailsGoal] = useState<GoalWithDetails | null>(null);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setIsLoading(true);
     try {
       const res = await getGoalsAction();
@@ -61,11 +62,13 @@ export default function MetasPage() {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
+
+  useOnDataRefresh(loadData);
 
   const getGoalIcon = (iconName: string) => {
     switch (iconName) {

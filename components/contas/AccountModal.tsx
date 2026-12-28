@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import toast from "react-hot-toast";
+import { parseMoneyToCents } from "@/utils/money";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Button } from "@/components/ui/Button";
@@ -74,10 +75,12 @@ export function AccountModal({
       return;
     }
 
-    // Converte string monetária (ex: "1.250,50" ou "100") em centavos inteiros
-    const normalized = balanceInput.replace(/\./g, "").replace(",", ".");
-    const parsedAmount = parseFloat(normalized);
-    const initialBalanceCents = isNaN(parsedAmount) ? 0 : Math.round(parsedAmount * 100);
+    // Campo vazio vale zero; texto inválido não pode zerar o saldo em silêncio
+    const initialBalanceCents = parseMoneyToCents(balanceInput || "0");
+    if (initialBalanceCents === null) {
+      toast.error("Informe um saldo válido");
+      return;
+    }
 
     setIsLoading(true);
 

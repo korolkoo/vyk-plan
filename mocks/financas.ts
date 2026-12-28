@@ -37,9 +37,9 @@ export const mockCreditCards: CreditCard[] = [
 ];
 
 export const mockInvoices: CardInvoiceWithTotal[] = [
-  { id: "inv_nu_2026_10", creditCardId: "card_nu", referenceMonth: "2026-10", closingDate: "2026-10-03", dueDate: "2026-10-10", status: "paid", totalCents: 142090 },
-  { id: "inv_nu_2026_11", creditCardId: "card_nu", referenceMonth: "2026-11", closingDate: "2026-11-03", dueDate: "2026-11-10", status: "open", totalCents: 98730 },
-  { id: "inv_inter_2026_10", creditCardId: "card_inter", referenceMonth: "2026-10", closingDate: "2026-10-20", dueDate: "2026-10-27", status: "closed", totalCents: 45990 },
+  { id: "inv_nu_2026_10", creditCardId: "card_nu", referenceMonth: "2026-10", closingDate: "2026-10-03", dueDate: "2026-10-10", status: "paid", totalCents: 142090, outstandingCents: 0 },
+  { id: "inv_nu_2026_11", creditCardId: "card_nu", referenceMonth: "2026-11", closingDate: "2026-11-03", dueDate: "2026-11-10", status: "open", totalCents: 98730, outstandingCents: 98730 },
+  { id: "inv_inter_2026_10", creditCardId: "card_inter", referenceMonth: "2026-10", closingDate: "2026-10-20", dueDate: "2026-10-27", status: "closed", totalCents: 45990, outstandingCents: 45990 },
 ];
 
 /** Base para não repetir campos nulos */

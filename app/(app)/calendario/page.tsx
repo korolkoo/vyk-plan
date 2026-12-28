@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { formatCurrency, formatDateShort } from "@/utils/format";
 import { getLocalTodayDateString, getLocalDateParts } from "@/utils/dates";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
 import { Card, CardContent } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { MoneyText } from "@/components/ui/MoneyText";
@@ -45,8 +46,8 @@ const MONTH_NAMES = [
 ];
 
 function CalendarioContent() {
-  const [currentYear, setCurrentYear] = useState<number>(2026);
-  const [currentMonth, setCurrentMonth] = useState<number>(9); // 0-indexed (9 = Outubro)
+  const [currentYear, setCurrentYear] = useState<number>(() => getLocalDateParts().year);
+  const [currentMonth, setCurrentMonth] = useState<number>(() => getLocalDateParts().month - 1); // 0 = Janeiro
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [todayIso, setTodayIso] = useState("");
@@ -55,11 +56,7 @@ function CalendarioContent() {
 
   // Inicializa a data atual no cliente rigorosamente no fuso de Brasília
   useEffect(() => {
-    const today = getLocalTodayDateString();
-    const { year, month } = getLocalDateParts();
-    setCurrentYear(year);
-    setCurrentMonth(month - 1);
-    setTodayIso(today);
+    setTodayIso(getLocalTodayDateString());
   }, []);
 
   const loadEvents = useCallback(async () => {
@@ -78,6 +75,8 @@ function CalendarioContent() {
   useEffect(() => {
     loadEvents();
   }, [loadEvents]);
+
+  useOnDataRefresh(loadEvents);
 
   // Navegação de mês
   const handlePrevMonth = () => {
@@ -115,7 +114,7 @@ function CalendarioContent() {
     .reduce((acc, e) => acc + (e.amountCents || 0), 0);
 
   const monthExpense = events
-    .filter((e) => (e.type === "expense" || e.type === "wedding" || e.type === "card_due") && e.amountCents)
+    .filter((e) => (e.type === "expense" || e.type === "wedding" || e.type === "card_due") && e.amountCents && !e.excludeFromTotal)
     .reduce((acc, e) => acc + (e.amountCents || 0), 0);
 
   // Constrói as células da grade

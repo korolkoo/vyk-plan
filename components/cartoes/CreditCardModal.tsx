@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import toast from "react-hot-toast";
+import { parseMoneyToCents } from "@/utils/money";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -74,9 +75,8 @@ export function CreditCardModal({
       return;
     }
 
-    const normalizedLimit = limit.replace(/\./g, "").replace(",", ".");
-    const parsedLimit = parseFloat(normalizedLimit);
-    if (isNaN(parsedLimit) || parsedLimit < 0) {
+    const limitCents = parseMoneyToCents(limit);
+    if (limitCents === null || limitCents < 0) {
       toast.error("Informe um limite válido");
       return;
     }
@@ -91,8 +91,6 @@ export function CreditCardModal({
       toast.error("O dia de vencimento deve ser entre 1 e 31");
       return;
     }
-
-    const limitCents = Math.round(parsedLimit * 100);
 
     try {
       setIsSubmitting(true);
@@ -151,6 +149,7 @@ export function CreditCardModal({
         <Input
           label="Limite Total"
           placeholder="0,00"
+          inputMode="decimal"
           value={limit}
           onChange={(e) => setLimit(e.target.value)}
           leftAddon={<span className="font-bold text-foreground">R$</span>}

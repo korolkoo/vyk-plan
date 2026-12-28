@@ -79,7 +79,7 @@ export function PayInvoiceModal({
         <div className="p-4 rounded-xl bg-surface border border-border text-center space-y-1">
           <span className="text-xs font-semibold text-muted">Total a Pagar</span>
           <p className="text-2xl font-black text-foreground tabular">
-            <MoneyText cents={invoice.totalCents} />
+            <MoneyText cents={invoice.outstandingCents} />
           </p>
           <p className="text-xs text-muted">
             Vencimento em {invoice.dueDate}

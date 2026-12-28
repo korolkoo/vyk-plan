@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useMemo } from "react";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
 import toast from "react-hot-toast";
 import { formatCurrency, formatDateShort } from "@/utils/format";
 import {
@@ -76,10 +77,10 @@ export function SpendingAnalyticsView() {
   const [horizon, setHorizon] = useState<ProjectionHorizon>("6m");
   const [activePieIndex, setActivePieIndex] = useState<number | null>(null);
 
-  const loadAnalytics = useCallback(async (month?: string) => {
+  const loadAnalytics = useCallback(async () => {
     try {
       setIsLoading(true);
-      const data = await getSpendingAnalyticsAction(month);
+      const data = await getSpendingAnalyticsAction(selectedMonth || undefined);
       setAnalytics(data);
       if (!selectedMonth) {
         setSelectedMonth(data.selectedMonth);
@@ -97,6 +98,8 @@ export function SpendingAnalyticsView() {
     loadAnalytics();
   }, [loadAnalytics]);
 
+  useOnDataRefresh(loadAnalytics);
+
   const handlePrevMonth = () => {
     if (!analytics) return;
     const [yStr, mStr] = analytics.selectedMonth.split("-");
@@ -108,7 +111,6 @@ export function SpendingAnalyticsView() {
     }
     const newMonth = `${y}-${String(m).padStart(2, "0")}`;
     setSelectedMonth(newMonth);
-    loadAnalytics(newMonth);
   };
 
   const handleNextMonth = () => {
@@ -122,7 +124,6 @@ export function SpendingAnalyticsView() {
     }
     const newMonth = `${y}-${String(m).padStart(2, "0")}`;
     setSelectedMonth(newMonth);
-    loadAnalytics(newMonth);
   };
 
   // Dados transformados para o gráfico de pizza (em Reais, com cores)

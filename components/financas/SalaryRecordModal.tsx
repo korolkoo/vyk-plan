@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import toast from "react-hot-toast";
+import { parseMoneyToCents } from "@/utils/money";
+import { getLocalTodayDateString } from "@/utils/dates";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -49,7 +51,7 @@ export function SalaryRecordModal({
       setTitle("");
       setCompany("");
       setAmount("");
-      setStartDate(new Date().toISOString().split("T")[0]);
+      setStartDate(getLocalTodayDateString());
       setIsCurrent(true);
       setEndDate("");
       setNotes("");
@@ -72,14 +74,11 @@ export function SalaryRecordModal({
       return;
     }
 
-    const normalizedAmount = amount.replace(/\./g, "").replace(",", ".");
-    const parsedAmount = parseFloat(normalizedAmount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+    const amountCents = parseMoneyToCents(amount);
+    if (amountCents === null || amountCents <= 0) {
       toast.error("Informe um valor de salário válido");
       return;
     }
-
-    const amountCents = Math.round(parsedAmount * 100);
 
     try {
       setIsSubmitting(true);

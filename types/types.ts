@@ -70,11 +70,15 @@ export interface CardInvoice {
 /** Fatura com total somado das compras. Derivado, não persistido. */
 export interface CardInvoiceWithTotal extends CardInvoice {
   totalCents: number;
+  /** Quanto ainda falta pagar (total menos pagamentos já feitos) */
+  outstandingCents: number;
 }
 
 /** Cartão de crédito com totais calculados (fatura aberta atual e limite disponível). */
 export interface CreditCardWithDetails extends CreditCard {
   currentInvoice: CardInvoiceWithTotal | null;
+  /** A pagar até a fatura atual, incluindo faturas atrasadas */
+  dueCents: number;
   usedLimitCents: number;
   availableLimitCents: number;
 }

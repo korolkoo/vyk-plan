@@ -6,7 +6,8 @@ import { recurrences, transactions } from "@/lib/db/schema";
 import { requireUser } from "@/lib/session";
 import { and, asc, eq, like } from "drizzle-orm";
 import type { Recurrence, RecurrenceFrequency, TransactionType } from "@/types/types";
-import { getNthBusinessDay, countDaysOfWeekInMonth, countAcademicDaysInMonth } from "@/utils/dates";
+import { addDaysToIsoDate, getLocalCurrentMonthString } from "@/utils/dates";
+import { getForecastForMonth, joinExemptMonths, parseExemptMonths } from "@/utils/recurrences";
 
 /**
  * Busca todas as regras de recorrência do usuário logado.
@@ -145,7 +146,18 @@ export async function updateRecurrenceAction(
   if (data.calculationMode !== undefined) updates.calculationMode = data.calculationMode;
   if (data.dailyRateCents !== undefined) updates.dailyRateCents = data.dailyRateCents;
   if (data.applicableDays !== undefined) updates.applicableDays = data.applicableDays;
-  if (data.exemptMonths !== undefined) updates.exemptMonths = data.exemptMonths;
+  if (data.exemptMonths !== undefined) {
+    // Preserva os meses em que a previsão foi excluída manualmente
+    const [current] = await db
+      .select({ exemptMonths: recurrences.exemptMonths })
+      .from(recurrences)
+      .where(and(eq(recurrences.id, id), eq(recurrences.userId, user.id)))
+      .limit(1);
+    updates.exemptMonths = joinExemptMonths(
+      parseExemptMonths(data.exemptMonths).months,
+      parseExemptMonths(current?.exemptMonths).skipped
+    );
+  }
   if (data.billingShift !== undefined) updates.billingShift = data.billingShift;
 
   await db
@@ -222,68 +234,18 @@ export async function generateForecastsAction(month: string) {
     .from(recurrences)
     .where(and(eq(recurrences.userId, user.id), eq(recurrences.active, true)));
 
+  // Navegar por meses antigos não deve criar contas atrasadas que nunca existiram no app
+  const previousMonth = addDaysToIsoDate(`${getLocalCurrentMonthString()}-01`, -1).slice(0, 7);
+  if (month < previousMonth) return { success: true, count: 0 };
+
   let generatedCount = 0;
 
   for (const rec of userRecurrences) {
-    const [yearStr, monthStr] = month.split("-");
-    const year = parseInt(yearStr, 10);
-    const m = parseInt(monthStr, 10);
-    const daysInMonth = new Date(year, m, 0).getDate();
+    const forecast = getForecastForMonth(rec, month);
+    if (!forecast) continue;
 
-    // 2. Verifica se o mês corrente está na lista de isenção (ex.: Janeiro e Fevereiro)
-    const exemptList = rec.exemptMonths
-      ? rec.exemptMonths.split(",").map((s) => parseInt(s.trim(), 10)).filter(Boolean)
-      : [];
-
-    if (exemptList.includes(m)) {
-      continue;
-    }
-
-    // 3. Calcula valor e descrição dinâmica se for modo por dia (considerando calendário acadêmico Univates e feriados)
-    let finalAmountCents = rec.amountCents;
-    let finalDescription = rec.description;
-
-    if (rec.calculationMode === "per_day") {
-      const daysOfWeek = rec.applicableDays
-        ? rec.applicableDays
-            .split(",")
-            .map((s) => parseInt(s.trim(), 10))
-            .filter((n) => !isNaN(n))
-        : [1, 2, 3, 4]; // Padrão: Segunda a Quinta
-
-      const dailyRate = rec.dailyRateCents || rec.amountCents;
-
-      if (rec.billingShift === 1) {
-        // Cobrança referente aos dias do mês anterior
-        const prevDate = new Date(year, m - 2, 1);
-        const refYear = prevDate.getFullYear();
-        const refMonth = prevDate.getMonth() + 1;
-
-        const daysCount = countAcademicDaysInMonth(refYear, refMonth, daysOfWeek);
-        if (daysCount === 0) {
-          continue;
-        }
-
-        finalAmountCents = daysCount * dailyRate;
-        const monthNamesShort = [
-          "Jan", "Fev", "Mar", "Abr", "Mai", "Jun",
-          "Jul", "Ago", "Set", "Out", "Nov", "Dez"
-        ];
-        const refMonthLabel = monthNamesShort[refMonth - 1];
-        finalDescription = `${rec.description} (Ref. ${refMonthLabel} - ${daysCount} dias)`;
-      } else {
-        // Cobrança referente aos dias do mês corrente
-        const daysCount = countAcademicDaysInMonth(year, m, daysOfWeek);
-        if (daysCount === 0) {
-          continue;
-        }
-        finalAmountCents = daysCount * dailyRate;
-        finalDescription = `${rec.description} (${daysCount} dias)`;
-      }
-    }
-
-    // 4. Verifica se já existe um lançamento com esta recurrenceId no mês
-    const existing = await db
+    // Verifica se já existe um lançamento desta recorrência no mês
+    const [existing] = await db
       .select()
       .from(transactions)
       .where(
@@ -295,60 +257,45 @@ export async function generateForecastsAction(month: string) {
       )
       .limit(1);
 
-    if (existing.length > 0) {
-      // Se for uma previsão ainda pendente e os dados divergirem do cálculo acadêmico, sincroniza
-      const tx = existing[0];
+    if (existing) {
+      // Só atualiza previsões que não foram ajustadas à mão nem pagas
       if (
-        tx.isForecast &&
-        tx.status === "pending" &&
-        (tx.amountCents !== finalAmountCents || tx.description !== finalDescription)
+        existing.isForecast &&
+        existing.status === "pending" &&
+        (existing.amountCents !== forecast.amountCents ||
+          existing.description !== forecast.description)
       ) {
         await db
           .update(transactions)
-          .set({
-            amountCents: finalAmountCents,
-            description: finalDescription,
-          })
-          .where(eq(transactions.id, tx.id));
+          .set({ amountCents: forecast.amountCents, description: forecast.description })
+          .where(eq(transactions.id, existing.id));
         generatedCount++;
       }
       continue;
     }
 
-      // 4. Calcula o dia de vencimento / lançamento
-      const safeDay =
-        rec.dayOfMonth === 0
-          ? getNthBusinessDay(year, m, 5)
-          : Math.min(Math.max(1, rec.dayOfMonth), daysInMonth);
-
-      const targetDate = `${month}-${String(safeDay).padStart(2, "0")}`;
-
-      // Verifica validade da data em relação a startDate e endDate
-      if (rec.startDate && targetDate < rec.startDate) {
-        continue;
-      }
-      if (rec.endDate && targetDate > rec.endDate) {
-        continue;
-      }
-
-      const txId = "tx_fc_" + Math.random().toString(36).substring(2, 10);
-      await db.insert(transactions).values({
-        id: txId,
+    // O id previsível impede previsões duplicadas quando duas telas carregam juntas
+    const inserted = await db
+      .insert(transactions)
+      .values({
+        id: `tx_fc_${rec.id}_${month}`,
         userId: user.id,
         type: rec.type,
-        amountCents: finalAmountCents,
-        description: finalDescription,
-        date: targetDate,
+        amountCents: forecast.amountCents,
+        description: forecast.description,
+        date: forecast.date,
         status: "pending",
         isForecast: true,
         categoryId: rec.categoryId,
         bankAccountId: rec.bankAccountId,
         recurrenceId: rec.id,
         source: "manual",
-      });
+      })
+      .onConflictDoNothing()
+      .returning({ id: transactions.id });
 
-      generatedCount++;
-    }
+    generatedCount += inserted.length;
+  }
 
   if (generatedCount > 0) {
     revalidatePath("/financas");

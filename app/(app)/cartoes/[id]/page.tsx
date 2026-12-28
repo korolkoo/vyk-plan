@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import toast from "react-hot-toast";
@@ -50,7 +51,9 @@ function CardInvoiceDetailsContent() {
 
       if (invList.length > 0 && !selectedInvoiceId) {
         // Seleciona a fatura aberta por padrão, ou a primeira da lista
-        const openInv = invList.find((i) => i.status === "open");
+        const openInv =
+          invList.find((i) => i.outstandingCents > 0) ??
+          invList.find((i) => i.status === "open");
         setSelectedInvoiceId(openInv ? openInv.id : invList[0].id);
       }
     } catch (err: unknown) {
@@ -64,6 +67,8 @@ function CardInvoiceDetailsContent() {
   useEffect(() => {
     loadInvoices();
   }, [loadInvoices]);
+
+  useOnDataRefresh(loadInvoices);
 
   // 2. Carrega os detalhes e compras da fatura selecionada
   const loadInvoiceDetails = useCallback(async () => {
@@ -81,6 +86,8 @@ function CardInvoiceDetailsContent() {
   useEffect(() => {
     loadInvoiceDetails();
   }, [loadInvoiceDetails]);
+
+  useOnDataRefresh(loadInvoiceDetails);
 
   const selectedInvoice = invoices.find((i) => i.id === selectedInvoiceId) || null;
   const getCategory = (id: string | null) => categories.find((c) => c.id === id);
@@ -107,7 +114,7 @@ function CardInvoiceDetailsContent() {
           </p>
         </div>
 
-        {selectedInvoice && selectedInvoice.status !== "paid" && selectedInvoice.totalCents > 0 && (
+        {selectedInvoice && selectedInvoice.outstandingCents > 0 && (
           <Button
             variant="primary"
             size="sm"
@@ -183,7 +190,12 @@ function CardInvoiceDetailsContent() {
               {formatDateShort(selectedInvoice.dueDate)}
             </p>
             <p className="text-xs text-muted mt-1">
-              Status: {selectedInvoice.status === "paid" ? "✅ Paga" : "Aguardando pagamento"}
+              Status:{" "}
+              {selectedInvoice.status === "paid" ? (
+                "Paga"
+              ) : (
+                <>Falta pagar <MoneyText cents={selectedInvoice.outstandingCents} /></>
+              )}
             </p>
           </div>
         </div>

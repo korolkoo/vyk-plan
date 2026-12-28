@@ -1,9 +1,9 @@
+import { createHash } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import {
   bankAccounts,
-  cardInvoices,
   categories,
   creditCards,
   transactions,
@@ -11,10 +11,20 @@ import {
 } from "@/lib/db/schema";
 import { parseBanrisulNotification } from "@/utils/parsers/banrisul";
 import { calculateInvoiceDates } from "@/utils/invoices";
+import { parseMoneyToCents } from "@/utils/money";
 import { getLocalTodayDateString } from "@/utils/dates";
-import { and, desc, eq, ilike, isNotNull, or } from "drizzle-orm";
+import { findUserByParam } from "@/utils/users";
+import { ensureInvoice, syncInvoiceStatus } from "@/lib/invoices";
+import { and, desc, eq, gte, ilike, isNotNull, like, or } from "drizzle-orm";
 
 const DEFAULT_SECRET = process.env.NOTIFICATION_WEBHOOK_SECRET || "vyk_secret_notification";
+
+/** Notificações com texto idêntico dentro deste intervalo são tratadas como repetidas. */
+const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;
+
+function hashText(text: string): string {
+  return createHash("sha256").update(text.trim()).digest("hex").slice(0, 16);
+}
 
 export async function POST(request: NextRequest) {
   try {
@@ -23,12 +33,13 @@ export async function POST(request: NextRequest) {
     const customHeader = request.headers.get("x-webhook-secret");
     const querySecret = request.nextUrl.searchParams.get("secret");
 
+    // O corpo só pode ser lido uma vez, então lê como texto e depois tenta interpretar
+    const rawBody = await request.text();
     let body: Record<string, unknown> = {};
     try {
-      body = await request.json();
+      body = JSON.parse(rawBody);
     } catch {
-      // Se request.json() falhar (por exemplo, quebras de linha enviadas pelo MacroDroid sem escape), lê como texto
-      const rawBody = await request.text().catch(() => "");
+      // JSON inválido (por exemplo, quebras de linha enviadas pelo MacroDroid sem escape)
       const secretMatch = rawBody.match(/"secret"\s*:\s*"([^"]+)"/i);
       const userMatch = rawBody.match(/"user"\s*:\s*"([^"]+)"/i);
       const textMatch = rawBody.match(/"text"\s*:\s*"([\s\S]*)"\s*}?\s*$/i);
@@ -77,18 +88,12 @@ export async function POST(request: NextRequest) {
     // 3. Determina o usuário destinatário (Yuri ou Vithória)
     const targetUserParam =
       typeof body.user === "string"
-        ? body.user.toLowerCase().trim()
+        ? body.user
         : typeof body.userEmail === "string"
-        ? body.userEmail.toLowerCase().trim()
+        ? body.userEmail
         : request.nextUrl.searchParams.get("user") || "yuri";
 
-    const allUsers = await db.select().from(user);
-    const targetUser =
-      allUsers.find(
-        (u) =>
-          u.name.toLowerCase().includes(targetUserParam) ||
-          u.email.toLowerCase().includes(targetUserParam)
-      ) || allUsers[0];
+    const targetUser = findUserByParam(await db.select().from(user), targetUserParam);
 
     if (!targetUser) {
       return NextResponse.json(
@@ -99,13 +104,13 @@ export async function POST(request: NextRequest) {
 
     // 4. Interpreta o texto da notificação via Parser inteligente
     let parsed = parseBanrisulNotification(rawText);
+    const isReliable = parsed !== null;
 
     // Fallback inteligente: se o parser não pegou o padrão exato, mas há um valor em R$ ou BRL
     if (!parsed) {
       const amountMatch = rawText.match(/(?:R\$|BRL)\s*([\d.,]+)/i);
       if (amountMatch) {
-        const cleaned = amountMatch[1].replace(/\./g, "").replace(",", ".");
-        const cents = Math.round(parseFloat(cleaned) * 100);
+        const cents = parseMoneyToCents(amountMatch[1].replace(/[.,]+$/, "")) ?? 0;
         if (cents > 0) {
           const isIncome = /(?:recebeu|recebimento|cr[eé]dito|entrada)/i.test(rawText);
           const isCard = /(?:cart[aã]o|contactless|compra)/i.test(rawText);
@@ -149,6 +154,28 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // O celular às vezes envia a mesma notificação mais de uma vez em sequência
+    const [duplicate] = await db
+      .select({ id: transactions.id })
+      .from(transactions)
+      .where(
+        and(
+          eq(transactions.userId, targetUser.id),
+          eq(transactions.source, "auto"),
+          like(transactions.id, `tx_auto_${hashText(rawText)}_%`),
+          gte(transactions.createdAt, new Date(Date.now() - DUPLICATE_WINDOW_MS))
+        )
+      )
+      .limit(1);
+
+    if (duplicate) {
+      return NextResponse.json({
+        success: true,
+        status: "duplicate",
+        message: "Esta notificação já foi registrada.",
+      });
+    }
+
     // 5. Vincula a Conta Bancária ou Cartão de Crédito correspondente
     let bankAccountId: string | null = null;
     let creditCardId: string | null = null;
@@ -178,30 +205,7 @@ export async function POST(request: NextRequest) {
           0
         );
 
-        const [existingInvoice] = await db
-          .select()
-          .from(cardInvoices)
-          .where(
-            and(
-              eq(cardInvoices.creditCardId, matchedCard.id),
-              eq(cardInvoices.referenceMonth, invDates.referenceMonth)
-            )
-          )
-          .limit(1);
-
-        if (existingInvoice) {
-          invoiceId = existingInvoice.id;
-        } else {
-          invoiceId = "inv_" + Math.random().toString(36).substring(2, 10);
-          await db.insert(cardInvoices).values({
-            id: invoiceId,
-            creditCardId: matchedCard.id,
-            referenceMonth: invDates.referenceMonth,
-            closingDate: invDates.closingDate,
-            dueDate: invDates.dueDate,
-            status: "open",
-          });
-        }
+        invoiceId = (await ensureInvoice(matchedCard.id, invDates)).id;
       }
     } else {
       // Pix ou débito em conta
@@ -264,8 +268,10 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 7. Cadastra o lançamento no Neon como pendente de revisão (source: "auto")
-    const txId = "tx_auto_" + Math.random().toString(36).substring(2, 10);
+    // 7. Cadastra o lançamento. O dinheiro já saiu ou entrou no banco, então conta no saldo
+    // na hora; só a categoria aguarda confirmação. Textos fora do padrão ficam pendentes.
+    // O id por minuto também barra duas cópias que cheguem ao mesmo tempo
+    const txId = `tx_auto_${hashText(rawText)}_${Math.floor(Date.now() / 60000)}`;
 
     const notesPayload = JSON.stringify({
       autoCapture: true,
@@ -285,7 +291,7 @@ export async function POST(request: NextRequest) {
       amountCents: parsed.amountCents,
       description: parsed.description,
       date: parsed.date,
-      status: "pending", // Aguardando confirmação / categorização
+      status: isReliable ? "paid" : "pending",
       isForecast: false,
       categoryId: null, // Permanece null até a aprovação de 1 toque no app
       bankAccountId,
@@ -293,7 +299,9 @@ export async function POST(request: NextRequest) {
       invoiceId,
       source: "auto",
       notes: notesPayload,
-    });
+    }).onConflictDoNothing();
+
+    if (invoiceId) await syncInvoiceStatus(targetUser.id, invoiceId);
 
     // 8. Revalida as rotas do app para atualizar a UI em tempo real
     revalidatePath("/");

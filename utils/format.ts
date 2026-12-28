@@ -1,6 +1,8 @@
 // vyk-plan/utils/format.ts
 // Utilitários de formatação para moeda (BRL centavos), datas e indicadores.
 
+import { getLocalDateParts } from "./dates";
+
 /**
  * Converte um valor em centavos para a string monetária brasileira.
  * Exemplo: 425000 -> "R$ 4.250,00"
@@ -79,12 +81,11 @@ export function formatYearMonth(yearMonth: string): string {
 export function getDaysRemaining(targetIsoDate: string): number {
   if (!targetIsoDate) return 0;
   const [year, month, day] = targetIsoDate.split("-").map(Number);
-  const target = new Date(year, month - 1, day);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = getLocalDateParts();
 
-  const diffTime = target.getTime() - today.getTime();
-  return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+  const diffTime =
+    Date.UTC(year, month - 1, day) - Date.UTC(today.year, today.month - 1, today.day);
+  return Math.round(diffTime / (1000 * 60 * 60 * 24));
 }
 
 /**

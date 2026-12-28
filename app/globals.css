@@ -18,6 +18,8 @@
   --color-income: #2f9e6f;
   --color-expense: #d9534f;
   --color-forecast: #8a9bb0;
+  --color-warning: #b7791f;
+  --color-danger: var(--color-expense);
 
   /* Tipografia: Inter na UI, League Spartan só em logo/H1 */
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;

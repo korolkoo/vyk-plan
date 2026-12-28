@@ -8,14 +8,24 @@ import {
   goals,
   goalContributions,
   transactions,
-  weddingFundEntries,
+  weddingInstallments,
   weddingItems,
   weddingSettings,
 } from "@/lib/db/schema";
 import { requireUser } from "@/lib/session";
-import { and, desc, eq, inArray, like } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { getWeddingFundEntries } from "@/lib/transaction-links";
 import { calculateInvoiceDates } from "@/utils/invoices";
-import { getDaysRemaining } from "@/utils/format";
+import { getLocalTodayDateString } from "@/utils/dates";
+import {
+  getAccountBalanceCents,
+  getCardDueCents,
+  getCashFlowTotals,
+  getWeddingShareCents,
+  isSavingsAccount,
+  sumCents,
+} from "@/utils/finance";
+import { formatYearMonth, getDaysRemaining } from "@/utils/format";
 import type { Transaction, TransactionType } from "@/types/types";
 
 export interface DashboardCardSummary {
@@ -86,21 +96,33 @@ export interface DashboardData {
 }
 
 /**
+ * Soma das poupanças da outra pessoa, usada só para dividir a reserva do casamento.
+ * Fica no servidor: não devolver este valor para a tela, pois o ambiente individual é privado.
+ */
+async function getPartnerSavingsCents(userId: string): Promise<number> {
+  const accounts = await db
+    .select()
+    .from(bankAccounts)
+    .where(and(ne(bankAccounts.userId, userId), eq(bankAccounts.archived, false)));
+  const txs = await db
+    .select()
+    .from(transactions)
+    .where(and(ne(transactions.userId, userId), eq(transactions.status, "paid")));
+
+  return accounts
+    .filter(isSavingsAccount)
+    .reduce((sum, acc) => sum + getAccountBalanceCents(acc, txs), 0);
+}
+
+/**
  * Agrega todos os dados da tela inicial do usuário logado em uma única query consolidada.
  */
 export async function getDashboardDataAction(): Promise<DashboardData> {
   const user = await requireUser();
 
-  const now = new Date();
-  const currentYear = now.getFullYear();
-  const currentMonthNum = now.getMonth() + 1;
-  const currentMonth = `${currentYear}-${String(currentMonthNum).padStart(2, "0")}`;
-
-  const monthName = now.toLocaleDateString("pt-BR", {
-    month: "long",
-    year: "numeric",
-  });
-  const monthLabel = monthName.charAt(0).toUpperCase() + monthName.slice(1);
+  const today = getLocalTodayDateString();
+  const currentMonth = today.slice(0, 7);
+  const monthLabel = formatYearMonth(currentMonth);
 
   // 1. Contas Bancárias e Saldo Real
   const userAccounts = await db
@@ -108,55 +130,24 @@ export async function getDashboardDataAction(): Promise<DashboardData> {
     .from(bankAccounts)
     .where(and(eq(bankAccounts.userId, user.id), eq(bankAccounts.archived, false)));
 
-  const allPaidTransactions = await db
+  const allTransactions = await db
     .select()
     .from(transactions)
-    .where(and(eq(transactions.userId, user.id), eq(transactions.status, "paid")));
+    .where(eq(transactions.userId, user.id));
 
-  let totalBalanceCents = 0;
-  for (const acc of userAccounts) {
-    let balance = acc.initialBalanceCents;
-    for (const tx of allPaidTransactions) {
-      if (tx.bankAccountId === acc.id) {
-        if (tx.type === "income") balance += tx.amountCents;
-        else if (tx.type === "expense") balance -= tx.amountCents;
-        else if (tx.type === "transfer") balance -= tx.amountCents;
-      }
-      if (tx.type === "transfer" && tx.transferToAccountId === acc.id) {
-        balance += tx.amountCents;
-      }
-    }
-    totalBalanceCents += balance;
-  }
+  const totalBalanceCents = userAccounts.reduce(
+    (sum, acc) => sum + getAccountBalanceCents(acc, allTransactions),
+    0
+  );
 
-  // 2. Transações do Mês Corrente
-  const monthTransactions = await db
-    .select()
-    .from(transactions)
-    .where(
-      and(
-        eq(transactions.userId, user.id),
-        like(transactions.date, `${currentMonth}%`)
-      )
-    );
-
-  let incomePaidCents = 0;
-  let expensePaidCents = 0;
-  let expensePendingCents = 0;
-
-  for (const tx of monthTransactions) {
-    if (tx.type === "income" && tx.status === "paid") {
-      incomePaidCents += tx.amountCents;
-    } else if (tx.type === "expense" && tx.status === "paid") {
-      expensePaidCents += tx.amountCents;
-    } else if (tx.type === "expense" && tx.status === "pending") {
-      expensePendingCents += tx.amountCents;
-    }
-  }
+  // 2. Entradas e saídas do mês corrente (compras no cartão contam só na fatura)
+  const { incomePaidCents, expensePaidCents, expensePendingCents } = getCashFlowTotals(
+    allTransactions.filter((t) => t.date.startsWith(currentMonth))
+  );
 
   const monthBalanceCents = incomePaidCents - expensePaidCents;
 
-  // 3. Cartões de Crédito e Faturas Abertas
+  // 3. Cartões de Crédito: fatura atual e atrasadas
   const userCards = await db
     .select()
     .from(creditCards)
@@ -173,26 +164,15 @@ export async function getDashboardDataAction(): Promise<DashboardData> {
       .from(cardInvoices)
       .where(inArray(cardInvoices.creditCardId, cardIds));
 
-    const cardTxs = await db
-      .select()
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, user.id),
-          inArray(transactions.creditCardId, cardIds)
-        )
-      );
-
     for (const card of userCards) {
-      const cardInvs = invoices.filter((i) => i.creditCardId === card.id);
-      let openInv = cardInvs.find((i) => i.status === "open");
-
-      let openInvoiceCents = 0;
-      if (openInv) {
-        openInvoiceCents = cardTxs
-          .filter((t) => t.invoiceId === openInv?.id)
-          .reduce((sum, t) => sum + t.amountCents, 0);
-      }
+      const { referenceMonth } = calculateInvoiceDates(today, card.closingDay, card.dueDay);
+      const openInvoiceCents = getCardDueCents(
+        card.id,
+        card.name,
+        referenceMonth,
+        invoices,
+        allTransactions
+      );
 
       totalOpenInvoicesCents += openInvoiceCents;
 
@@ -263,8 +243,31 @@ export async function getDashboardDataAction(): Promise<DashboardData> {
     .where(eq(weddingSettings.id, "wedding_global"))
     .limit(1);
 
-  const fundEntries = await db.select().from(weddingFundEntries);
-  const weddingReserveCents = fundEntries.reduce((sum, e) => sum + e.amountCents, 0);
+  const fundEntries = await getWeddingFundEntries();
+  const weddingPaidCents = sumCents(
+    await db
+      .select({ amountCents: weddingInstallments.amountCents })
+      .from(weddingInstallments)
+      .where(isNotNull(weddingInstallments.paidAt))
+  );
+  // As parcelas saem da reserva, então ela diminui conforme são pagas
+  const weddingContributedCents = sumCents(fundEntries);
+  const weddingReserveCents = Math.max(0, weddingContributedCents - weddingPaidCents);
+
+  // Aportes que vieram de um lançamento já saíram do saldo; só os manuais estão nas poupanças.
+  // Cada pessoa desconta a sua parte, na proporção do que tem guardado.
+  const weddingInSavingsCents = Math.min(
+    weddingReserveCents,
+    sumCents(fundEntries.filter((e) => !e.linkedTransactionId))
+  );
+  const ownSavingsCents = userAccounts
+    .filter(isSavingsAccount)
+    .reduce((sum, acc) => sum + getAccountBalanceCents(acc, allTransactions), 0);
+  const weddingInAccountsCents = getWeddingShareCents(
+    weddingInSavingsCents,
+    ownSavingsCents,
+    await getPartnerSavingsCents(user.id)
+  );
 
   const items = await db.select().from(weddingItems);
   const totalCommittedCents = items.reduce((sum, i) => sum + i.totalCents, 0);
@@ -280,7 +283,7 @@ export async function getDashboardDataAction(): Promise<DashboardData> {
 
   const progressPercentage =
     targetWeddingBaseCents > 0
-      ? Math.min(100, Math.round((weddingReserveCents / targetWeddingBaseCents) * 100))
+      ? Math.min(100, Math.round((Math.max(weddingContributedCents, weddingPaidCents) / targetWeddingBaseCents) * 100))
       : 0;
 
   // 6. Cálculo da Disponibilidade Real (Saldo Realmente Livre)
@@ -288,13 +291,13 @@ export async function getDashboardDataAction(): Promise<DashboardData> {
   const reservedObligationsCents = totalOpenInvoicesCents + expensePendingCents;
   const availableFreeCents = Math.max(
     0,
-    totalBalanceCents - goalsReserveCents - weddingReserveCents - reservedObligationsCents
+    totalBalanceCents - goalsReserveCents - weddingInAccountsCents - reservedObligationsCents
   );
 
   const totalBase = Math.max(1, totalBalanceCents);
   const freePercentage = Math.min(100, Math.round((availableFreeCents / totalBase) * 100));
   const goalsPercentage = Math.round((goalsReserveCents / totalBase) * 100);
-  const weddingPercentage = Math.round((weddingReserveCents / totalBase) * 100);
+  const weddingPercentage = Math.round((weddingInAccountsCents / totalBase) * 100);
   const obligationsPercentage = Math.round((reservedObligationsCents / totalBase) * 100);
 
   // 7. Últimas 5 Transações
@@ -348,7 +351,7 @@ export async function getDashboardDataAction(): Promise<DashboardData> {
     availability: {
       totalBalanceCents,
       goalsReserveCents,
-      weddingReserveCents,
+      weddingReserveCents: weddingInAccountsCents,
       openInvoicesCents: totalOpenInvoicesCents,
       pendingExpensesCents: expensePendingCents,
       availableFreeCents,

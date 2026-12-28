@@ -1,4 +1,5 @@
 import { getLocalTodayDateString } from "@/utils/dates";
+import { parseMoneyToCents } from "@/utils/money";
 
 /**
  * Parser inteligente e flexível de notificações e SMS do Banco Banrisul.
@@ -33,13 +34,8 @@ const MONTH_MAP: Record<string, string> = {
 };
 
 function parseAmountToCents(amountStr: string): number {
-  if (!amountStr) return 0;
-  const cleaned = amountStr
-    .replace(/[R$BRL\s]/gi, "")
-    .replace(/\./g, "")
-    .replace(",", ".");
-  const floatVal = parseFloat(cleaned);
-  return isNaN(floatVal) ? 0 : Math.round(floatVal * 100);
+  // Remove a pontuação do fim da frase que a expressão regular pode capturar junto
+  return parseMoneyToCents(amountStr.replace(/[.,]+$/, "")) ?? 0;
 }
 
 function normalizeDate(rawDateStr: string): string {

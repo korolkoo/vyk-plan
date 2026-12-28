@@ -26,43 +26,37 @@ const seedAuth = betterAuth({
 async function runSeed() {
   console.log("🌱 Iniciando seed seguro no Neon PostgreSQL...");
 
-  const yuriEmail = (process.env.SEED_YURI_EMAIL || "yuri@vyk.local").toLowerCase().trim();
-  const yuriPass = process.env.SEED_YURI_PASSWORD || "vyk123456";
+  // Só cria quem ainda não existe. Nunca apaga usuários: isso levaria junto
+  // contas, lançamentos, cartões e metas deles.
+  const people = [
+    { name: "Yuri", email: process.env.SEED_YURI_EMAIL, password: process.env.SEED_YURI_PASSWORD },
+    {
+      name: "Vithória",
+      email: process.env.SEED_VITHORIA_EMAIL,
+      password: process.env.SEED_VITHORIA_PASSWORD,
+    },
+  ];
 
-  const vithoriaEmail = (process.env.SEED_VITHORIA_EMAIL || "vithoria@vyk.local").toLowerCase().trim();
-  const vithoriaPass = process.env.SEED_VITHORIA_PASSWORD || "vyk123456";
+  for (const { name, email: rawEmail, password } of people) {
+    const email = rawEmail?.toLowerCase().trim();
+    if (!email || !password) {
+      console.log(`⏭️  ${name}: defina e-mail e senha no .env.local para criar o usuário.`);
+      continue;
+    }
 
-  // Limpa usuários de teste ou anteriores para garantir integridade total
-  await db.delete(schema.session);
-  await db.delete(schema.account);
-  await db.delete(schema.user);
+    const [existing] = await db
+      .select({ id: schema.user.id })
+      .from(schema.user)
+      .where(eq(schema.user.email, email))
+      .limit(1);
 
-  // 1. Cadastra Yuri
-  try {
-    const yuriRes = await seedAuth.api.signUpEmail({
-      body: {
-        name: "Yuri",
-        email: yuriEmail,
-        password: yuriPass,
-      },
-    });
-    console.log(`✅ Usuário criado no banco: Yuri (${yuriRes.user.email})`);
-  } catch (err) {
-    console.error("Erro ao criar Yuri:", err);
-  }
+    if (existing) {
+      console.log(`✔️  ${name} já existe. Nada foi alterado.`);
+      continue;
+    }
 
-  // 2. Cadastra Vithória
-  try {
-    const vithoriaRes = await seedAuth.api.signUpEmail({
-      body: {
-        name: "Vithória",
-        email: vithoriaEmail,
-        password: vithoriaPass,
-      },
-    });
-    console.log(`✅ Usuária criada no banco: Vithória (${vithoriaRes.user.email})`);
-  } catch (err) {
-    console.error("Erro ao criar Vithória:", err);
+    await seedAuth.api.signUpEmail({ body: { name, email, password } });
+    console.log(`✅ Usuário criado: ${name}`);
   }
 
   // 3. Categorias padrão do sistema (userId = null)

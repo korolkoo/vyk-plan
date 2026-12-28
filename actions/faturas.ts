@@ -2,11 +2,19 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import { cardInvoices, creditCards, transactions } from "@/lib/db/schema";
+import { bankAccounts, cardInvoices, creditCards, transactions } from "@/lib/db/schema";
 import { requireUser } from "@/lib/session";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, like, or } from "drizzle-orm";
+import { ensureInvoice, getInvoiceTransactions, syncInvoiceStatus } from "@/lib/invoices";
+import { assertGoalOwner, createGoalWithdrawal, syncWeddingFundEntry } from "@/lib/transaction-links";
 import { calculateInvoiceDates } from "@/utils/invoices";
 import { getLocalTodayDateString } from "@/utils/dates";
+import {
+  getInvoiceDisplayStatus,
+  getInvoiceTotals,
+  invoicePaymentId,
+  isPaymentOfInvoice,
+} from "@/utils/finance";
 import type { CardInvoiceWithTotal, InvoiceStatus, Transaction } from "@/types/types";
 
 /**
@@ -36,30 +44,28 @@ export async function getCardInvoicesAction(
     .where(eq(cardInvoices.creditCardId, cardId))
     .orderBy(asc(cardInvoices.referenceMonth));
 
-  // 3. Busca todas as transações associadas a este cartão
+  // 3. Busca as compras deste cartão e os pagamentos de fatura
   const cardTransactions = await db
     .select()
     .from(transactions)
     .where(
       and(
         eq(transactions.userId, user.id),
-        eq(transactions.creditCardId, cardId)
+        or(eq(transactions.creditCardId, cardId), like(transactions.id, "tx_pay_%"))
       )
     );
 
-  // 4. Calcula total de cada fatura
+  // 4. Calcula o total e o que falta pagar de cada fatura
+  const today = getLocalTodayDateString();
   return invoices.map((inv) => {
-    const invPurchases = cardTransactions.filter((t) => t.invoiceId === inv.id);
-    const totalCents = invPurchases.reduce((sum, t) => sum + t.amountCents, 0);
-
     return {
       id: inv.id,
       creditCardId: inv.creditCardId,
       referenceMonth: inv.referenceMonth,
       closingDate: inv.closingDate,
       dueDate: inv.dueDate,
-      status: inv.status as InvoiceStatus,
-      totalCents,
+      status: getInvoiceDisplayStatus(inv, today),
+      ...getInvoiceTotals(inv, card.name, cardTransactions),
     };
   });
 }
@@ -127,6 +133,7 @@ export async function createInstallmentPurchaseAction(data: {
   installmentsCount: number;
   purchaseDate: string; // YYYY-MM-DD
   categoryId?: string | null;
+  linkedGoalId?: string | null;
   notes?: string | null;
 }) {
   const user = await requireUser();
@@ -152,6 +159,8 @@ export async function createInstallmentPurchaseAction(data: {
     throw new Error("Cartão não encontrado.");
   }
 
+  if (data.linkedGoalId) await assertGoalOwner(data.linkedGoalId, user.id);
+
   const installmentGroupId = "ig_" + Math.random().toString(36).substring(2, 10);
 
   // Divisão dos centavos entre as parcelas
@@ -168,31 +177,7 @@ export async function createInstallmentPurchaseAction(data: {
       monthOffset
     );
 
-    // Verifica se já existe fatura para esse mês de referência
-    const [existingInvoice] = await db
-      .select()
-      .from(cardInvoices)
-      .where(
-        and(
-          eq(cardInvoices.creditCardId, card.id),
-          eq(cardInvoices.referenceMonth, dates.referenceMonth)
-        )
-      )
-      .limit(1);
-
-    let targetInvoiceId = existingInvoice?.id;
-
-    if (!targetInvoiceId) {
-      targetInvoiceId = "inv_" + Math.random().toString(36).substring(2, 10);
-      await db.insert(cardInvoices).values({
-        id: targetInvoiceId,
-        creditCardId: card.id,
-        referenceMonth: dates.referenceMonth,
-        closingDate: dates.closingDate,
-        dueDate: dates.dueDate,
-        status: "open",
-      });
-    }
+    const { id: targetInvoiceId } = await ensureInvoice(card.id, dates);
 
     // A primeira parcela absorve os centavos restantes da dízima
     const amountCents = i === 1 ? baseInstallmentCents + remainderCents : baseInstallmentCents;
@@ -203,13 +188,15 @@ export async function createInstallmentPurchaseAction(data: {
         ? `${data.description.trim()} (${i}/${count})`
         : data.description.trim();
 
+    const date = i === 1 ? data.purchaseDate : dates.closingDate;
+
     await db.insert(transactions).values({
       id: txId,
       userId: user.id,
       type: "expense",
       amountCents,
       description: itemDescription,
-      date: i === 1 ? data.purchaseDate : dates.closingDate,
+      date,
       status: "paid", // Compra já efetuada no cartão
       isForecast: false,
       categoryId: data.categoryId || null,
@@ -221,6 +208,15 @@ export async function createInstallmentPurchaseAction(data: {
       source: "manual",
       notes: data.notes?.trim() || null,
     });
+
+    const created = { id: txId, amountCents, date, description: itemDescription };
+    if (data.categoryId) {
+      await syncWeddingFundEntry({ ...created, categoryId: data.categoryId });
+    }
+    if (data.linkedGoalId) await createGoalWithdrawal(data.linkedGoalId, created);
+
+    // Se a fatura já estava paga, volta a ficar em aberto pela diferença
+    await syncInvoiceStatus(user.id, targetInvoiceId);
   }
 
   revalidatePath("/cartoes");
@@ -261,45 +257,52 @@ export async function payInvoiceAction(
     throw new Error("Cartão não encontrado.");
   }
 
-  // 1. Calcula o total da fatura
-  const purchases = await db
-    .select()
-    .from(transactions)
-    .where(
-      and(
-        eq(transactions.userId, user.id),
-        eq(transactions.invoiceId, invoiceId)
-      )
-    );
+  const [paymentAccount] = await db
+    .select({ id: bankAccounts.id })
+    .from(bankAccounts)
+    .where(and(eq(bankAccounts.id, paymentAccountId), eq(bankAccounts.userId, user.id)))
+    .limit(1);
 
-  const totalCents = purchases.reduce((sum, t) => sum + t.amountCents, 0);
-
-  if (totalCents <= 0) {
-    throw new Error("Não é possível pagar uma fatura zerada.");
+  if (!paymentAccount) {
+    throw new Error("Conta bancária não encontrada.");
   }
 
-  // 2. Marca a fatura como paga
-  await db
-    .update(cardInvoices)
-    .set({ status: "paid" })
-    .where(eq(cardInvoices.id, invoiceId));
+  // 1. Calcula quanto ainda falta pagar
+  const txs = await getInvoiceTransactions(user.id, invoiceId);
+  const { outstandingCents } = getInvoiceTotals(invoice, card.name, txs);
 
-  // 3. Cria a transação de débito na conta bancária
-  const today = getLocalTodayDateString();
-  const txId = "tx_pay_" + Math.random().toString(36).substring(2, 10);
+  if (outstandingCents <= 0) {
+    throw new Error("Esta fatura não tem valor a pagar.");
+  }
 
-  await db.insert(transactions).values({
-    id: txId,
-    userId: user.id,
-    type: "expense",
-    amountCents: totalCents,
-    description: `Pagamento Fatura ${card.name} (${invoice.referenceMonth})`,
-    date: today,
-    status: "paid",
-    isForecast: false,
-    bankAccountId: paymentAccountId,
-    source: "manual",
-  });
+  // 2. Cria o débito na conta. O id numerado impede pagar duas vezes com clique duplo.
+  const previousPayments = txs.filter((t) => isPaymentOfInvoice(t, invoice, card.name));
+  let sequence = previousPayments.length;
+  while (previousPayments.some((t) => t.id === invoicePaymentId(invoiceId, sequence))) sequence++;
+
+  const inserted = await db
+    .insert(transactions)
+    .values({
+      id: invoicePaymentId(invoiceId, sequence),
+      userId: user.id,
+      type: "expense",
+      amountCents: outstandingCents,
+      description: `Pagamento Fatura ${card.name} (${invoice.referenceMonth})`,
+      date: getLocalTodayDateString(),
+      status: "paid",
+      isForecast: false,
+      bankAccountId: paymentAccount.id,
+      source: "manual",
+    })
+    .onConflictDoNothing()
+    .returning({ id: transactions.id });
+
+  if (inserted.length === 0) {
+    throw new Error("O pagamento desta fatura já foi registrado.");
+  }
+
+  // 3. Marca a fatura como paga
+  await syncInvoiceStatus(user.id, invoiceId);
 
   revalidatePath("/cartoes");
   revalidatePath("/contas");

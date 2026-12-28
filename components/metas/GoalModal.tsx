@@ -245,6 +245,7 @@ export function GoalModal({
                   handleCurrencyChange(e.target.value, setTargetAmountInput)
                 }
                 placeholder="0,00"
+                inputMode="decimal"
                 className="pl-9 font-semibold tabular"
                 required
               />
@@ -279,6 +280,7 @@ export function GoalModal({
                   handleCurrencyChange(e.target.value, setInitialDepositInput)
                 }
                 placeholder="0,00"
+                inputMode="decimal"
                 className="pl-9 font-semibold tabular"
               />
             </div>

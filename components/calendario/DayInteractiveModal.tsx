@@ -9,12 +9,13 @@ import { Input } from "@/components/ui/Input";
 import { Badge } from "@/components/ui/Badge";
 import { MoneyText } from "@/components/ui/MoneyText";
 import { QuickTransactionModal } from "@/components/financas/QuickTransactionModal";
+import type { CalendarEvent } from "@/actions/calendario";
 import {
+  deleteTransactionAction,
   toggleTransactionStatusAction,
-  deleteCalendarTransactionAction,
-  type CalendarEvent,
-} from "@/actions/calendario";
-import { updateTransactionAction } from "@/actions/transacoes";
+  updateTransactionAction,
+} from "@/actions/transacoes";
+import { ChooseAccountModal } from "@/components/financas/ChooseAccountModal";
 import { toggleWeddingInstallmentPaidAction } from "@/actions/casamento";
 import {
   ArrowDownLeft,
@@ -57,6 +58,7 @@ export function DayInteractiveModal({
 
   // Estado para exclusão via modal in-app
   const [eventToDelete, setEventToDelete] = useState<CalendarEvent | null>(null);
+  const [eventWithoutAccount, setEventWithoutAccount] = useState<CalendarEvent | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -73,12 +75,16 @@ export function DayInteractiveModal({
   const handleToggleStatus = async (evt: CalendarEvent) => {
     try {
       if (evt.type === "wedding") {
-        await toggleWeddingInstallmentPaidAction(evt.id, evt.status === "paid");
+        const res = await toggleWeddingInstallmentPaidAction(evt.id, evt.status !== "paid");
+        if (!res.success) throw new Error(res.error);
         toast.success(evt.status === "paid" ? "Parcela desmarcada" : "Parcela marcada como paga!");
       } else {
-        const nextStatus = evt.status === "paid" ? "pending" : "paid";
-        await toggleTransactionStatusAction(evt.id, nextStatus);
-        toast.success(nextStatus === "paid" ? "Marcado como liquidado!" : "Marcado como pendente");
+        const { newStatus, needsAccount } = await toggleTransactionStatusAction(evt.id);
+        if (needsAccount) {
+          setEventWithoutAccount(evt);
+          return;
+        }
+        toast.success(newStatus === "paid" ? "Marcado como liquidado!" : "Marcado como pendente");
       }
       onSuccess();
     } catch {
@@ -89,7 +95,7 @@ export function DayInteractiveModal({
   const handleConfirmDelete = async () => {
     if (!eventToDelete) return;
     try {
-      await deleteCalendarTransactionAction(eventToDelete.id);
+      await deleteTransactionAction(eventToDelete.id);
       toast.success("Lançamento removido");
       setEventToDelete(null);
       onSuccess();
@@ -230,6 +236,7 @@ export function DayInteractiveModal({
                                 }}
                                 className="pl-8 tabular font-semibold text-xs h-9"
                                 placeholder="0,00"
+                                inputMode="decimal"
                               />
                             </div>
                             <p className="text-[10px] text-muted mt-1">
@@ -279,7 +286,7 @@ export function DayInteractiveModal({
                       }`}
                     >
                       <div className="flex items-center gap-3">
-                        {isTransaction || isWedding ? (
+                        {(isTransaction && !evt.isCardPurchase) || isWedding ? (
                           <button
                             type="button"
                             onClick={() => handleToggleStatus(evt)}
@@ -322,6 +329,8 @@ export function DayInteractiveModal({
                               ? "Vencimento da fatura do cartão"
                               : isWedding
                               ? "Parcela do casamento"
+                              : evt.isCardPurchase
+                              ? `Compra no ${evt.cardName ?? "cartão"} · paga com a fatura`
                               : isIncome
                               ? "Receita"
                               : "Despesa"}
@@ -411,6 +420,14 @@ export function DayInteractiveModal({
           />
         )}
       </Modal>
+
+      {eventWithoutAccount && (
+        <ChooseAccountModal
+          transaction={{ id: eventWithoutAccount.id, description: eventWithoutAccount.title }}
+          onClose={() => setEventWithoutAccount(null)}
+          onSuccess={onSuccess}
+        />
+      )}
 
       {/* Modal Unificado de Novo Lançamento (mesmo do botão + do app) */}
       {isQuickTransactionOpen && (

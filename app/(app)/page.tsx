@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
 import toast from "react-hot-toast";
 import { formatCurrency, formatDateShort } from "@/utils/format";
 import {
@@ -51,6 +52,8 @@ function DashboardContent() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useOnDataRefresh(loadData);
 
   if (isLoading || !data) {
     return (
@@ -240,7 +243,7 @@ function DashboardContent() {
               <span className="text-sm font-bold tabular text-accent-foreground dark:text-naples block mt-0.5">
                 -<MoneyText cents={availability.weddingReserveCents} />
               </span>
-              <span className="text-[10px] text-muted">Cofrinho ({availability.weddingPercentage}%)</span>
+              <span className="text-[10px] text-muted">Sua parte da reserva ({availability.weddingPercentage}%)</span>
             </div>
 
             <div className="p-3 rounded-xl bg-background border border-border">

@@ -5,6 +5,7 @@ import { goals, goalContributions } from "@/lib/db/schema";
 import { requireUser } from "@/lib/session";
 import { eq, and, sql, desc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getErrorMessage } from "@/utils/errors";
 import { getLocalTodayDateString } from "@/utils/dates";
 
 export interface GoalWithDetails {
@@ -53,7 +54,7 @@ export async function getGoalsAction(): Promise<{
     // Buscar soma e contagem de contribuições por meta
     const goalIds = userGoals.map((g) => g.id);
 
-    let contributionsSummary: Record<string, { savedCents: number; count: number }> = {};
+    const contributionsSummary: Record<string, { savedCents: number; count: number }> = {};
 
     if (goalIds.length > 0) {
       const summaryRows = await db
@@ -119,9 +120,9 @@ export async function getGoalsAction(): Promise<{
       totalSavedCents,
       totalTargetCents,
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em getGoalsAction:", error);
-    return { success: false, error: error.message || "Falha ao carregar metas" };
+    return { success: false, error: getErrorMessage(error, "Falha ao carregar metas") };
   }
 }
 
@@ -160,7 +161,7 @@ export async function createGoalAction(data: {
 
     // Se houver depósito inicial
     if (data.initialDepositCents && data.initialDepositCents > 0) {
-      const today = new Date().toISOString().split("T")[0];
+      const today = getLocalTodayDateString();
       await db.insert(goalContributions).values({
         id: `gcontrib_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
         goalId: goalId,
@@ -173,9 +174,9 @@ export async function createGoalAction(data: {
     revalidatePath("/metas");
     revalidatePath("/");
     return { success: true, goalId };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em createGoalAction:", error);
-    return { success: false, error: error.message || "Falha ao criar meta" };
+    return { success: false, error: getErrorMessage(error, "Falha ao criar meta") };
   }
 }
 
@@ -218,9 +219,9 @@ export async function updateGoalAction(
     revalidatePath("/metas");
     revalidatePath("/");
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em updateGoalAction:", error);
-    return { success: false, error: error.message || "Falha ao atualizar meta" };
+    return { success: false, error: getErrorMessage(error, "Falha ao atualizar meta") };
   }
 }
 
@@ -245,9 +246,9 @@ export async function deleteGoalAction(goalId: string) {
     revalidatePath("/metas");
     revalidatePath("/");
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em deleteGoalAction:", error);
-    return { success: false, error: error.message || "Falha ao excluir meta" };
+    return { success: false, error: getErrorMessage(error, "Falha ao excluir meta") };
   }
 }
 
@@ -290,9 +291,9 @@ export async function contributeGoalAction(data: {
     revalidatePath("/metas");
     revalidatePath("/");
     return { success: true, contributionId: contribId };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em contributeGoalAction:", error);
-    return { success: false, error: error.message || "Falha ao registrar aporte" };
+    return { success: false, error: getErrorMessage(error, "Falha ao registrar aporte") };
   }
 }
 
@@ -336,9 +337,9 @@ export async function withdrawGoalAction(data: {
     revalidatePath("/metas");
     revalidatePath("/");
     return { success: true, contributionId: withdrawId };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em withdrawGoalAction:", error);
-    return { success: false, error: error.message || "Falha ao registrar resgate" };
+    return { success: false, error: getErrorMessage(error, "Falha ao registrar resgate") };
   }
 }
 
@@ -379,9 +380,9 @@ export async function getGoalContributionsAction(goalId: string): Promise<{
         note: r.note,
       })),
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em getGoalContributionsAction:", error);
-    return { success: false, error: error.message || "Falha ao obter histórico" };
+    return { success: false, error: getErrorMessage(error, "Falha ao obter histórico") };
   }
 }
 
@@ -412,8 +413,8 @@ export async function deleteContributionAction(contributionId: string) {
     revalidatePath("/metas");
     revalidatePath("/");
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em deleteContributionAction:", error);
-    return { success: false, error: error.message || "Falha ao excluir aporte" };
+    return { success: false, error: getErrorMessage(error, "Falha ao excluir aporte") };
   }
 }

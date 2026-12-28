@@ -114,6 +114,7 @@ export function WeddingSettingsModal({
               value={budgetInput}
               onChange={(e) => handleCurrencyChange(e.target.value)}
               placeholder="0,00"
+              inputMode="decimal"
               className="pl-9 font-semibold tabular"
             />
           </div>

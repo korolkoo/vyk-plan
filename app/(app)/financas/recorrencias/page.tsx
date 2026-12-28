@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { getLocalCurrentMonthString } from "@/utils/dates";
 import toast from "react-hot-toast";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
@@ -96,8 +97,7 @@ export default function RecorrenciasPage() {
 
   // Gerar lançamentos previstos para o mês atual
   const handleGenerateThisMonth = async () => {
-    const now = new Date();
-    const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const currentMonth = getLocalCurrentMonthString();
     try {
       setIsGenerating(true);
       const res = await generateForecastsAction(currentMonth);

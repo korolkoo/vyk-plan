@@ -5,6 +5,7 @@ import { db } from "@/lib/db";
 import { bankAccounts, transactions } from "@/lib/db/schema";
 import { requireUser } from "@/lib/session";
 import { and, desc, eq } from "drizzle-orm";
+import { getAccountBalanceCents } from "@/utils/finance";
 import type { BankAccountType, BankAccountWithBalance } from "@/types/types";
 
 /**
@@ -38,37 +39,16 @@ export async function getAccountsAction(): Promise<BankAccountWithBalance[]> {
     );
 
   // 3. Calcula o saldo atual de cada conta
-  return accounts.map((acc) => {
-    let balanceDelta = 0;
-
-    for (const tx of userTransactions) {
-      if (tx.bankAccountId === acc.id) {
-        if (tx.type === "income") {
-          balanceDelta += tx.amountCents;
-        } else if (tx.type === "expense") {
-          balanceDelta -= tx.amountCents;
-        } else if (tx.type === "transfer") {
-          balanceDelta -= tx.amountCents;
-        }
-      }
-
-      // Se a conta for o destino de uma transferência
-      if (tx.type === "transfer" && tx.transferToAccountId === acc.id) {
-        balanceDelta += tx.amountCents;
-      }
-    }
-
-    return {
-      id: acc.id,
-      userId: acc.userId,
-      name: acc.name,
-      type: acc.type as BankAccountType,
-      initialBalanceCents: acc.initialBalanceCents,
-      color: acc.color,
-      archived: acc.archived,
-      currentBalanceCents: acc.initialBalanceCents + balanceDelta,
-    };
-  });
+  return accounts.map((acc) => ({
+    id: acc.id,
+    userId: acc.userId,
+    name: acc.name,
+    type: acc.type as BankAccountType,
+    initialBalanceCents: acc.initialBalanceCents,
+    color: acc.color,
+    archived: acc.archived,
+    currentBalanceCents: getAccountBalanceCents(acc, userTransactions),
+  }));
 }
 
 /**

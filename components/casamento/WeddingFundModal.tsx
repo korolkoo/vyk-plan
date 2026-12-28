@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import toast from "react-hot-toast";
+import { getLocalTodayDateString } from "@/utils/dates";
 import { Modal } from "@/components/ui/Modal";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { Button } from "@/components/ui/Button";
@@ -37,7 +38,7 @@ export function WeddingFundModal({
 
   useEffect(() => {
     if (isOpen) {
-      setDate(new Date().toISOString().split("T")[0]);
+      setDate(getLocalTodayDateString());
     }
   }, [isOpen]);
 
@@ -162,6 +163,7 @@ export function WeddingFundModal({
                   value={amountInput}
                   onChange={(e) => handleCurrencyChange(e.target.value)}
                   placeholder="0,00"
+                  inputMode="decimal"
                   className="pl-8 text-sm tabular font-semibold"
                   required
                 />

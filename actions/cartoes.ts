@@ -4,10 +4,12 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { cardInvoices, creditCards, transactions } from "@/lib/db/schema";
 import { requireUser } from "@/lib/session";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, like, or } from "drizzle-orm";
+import { ensureInvoice } from "@/lib/invoices";
 import { calculateInvoiceDates } from "@/utils/invoices";
 import { getLocalTodayDateString } from "@/utils/dates";
-import type { CreditCardWithDetails, CardInvoiceWithTotal, InvoiceStatus } from "@/types/types";
+import { getCardDueCents, getInvoiceDisplayStatus, getInvoiceTotals } from "@/utils/finance";
+import type { CreditCardWithDetails, CardInvoiceWithTotal } from "@/types/types";
 
 /**
  * Busca todos os cartões de crédito do usuário logado, com a fatura aberta atual,
@@ -35,14 +37,14 @@ export async function getCreditCardsAction(): Promise<CreditCardWithDetails[]> {
     .from(cardInvoices)
     .where(inArray(cardInvoices.creditCardId, cardIds));
 
-  // 3. Busca todas as transações vinculadas a esses cartões
+  // 3. Busca as compras desses cartões e os pagamentos de fatura
   const allTransactions = await db
     .select()
     .from(transactions)
     .where(
       and(
         eq(transactions.userId, user.id),
-        inArray(transactions.creditCardId, cardIds)
+        or(inArray(transactions.creditCardId, cardIds), like(transactions.id, "tx_pay_%"))
       )
     );
 
@@ -54,62 +56,31 @@ export async function getCreditCardsAction(): Promise<CreditCardWithDetails[]> {
   for (const card of cards) {
     const cardInvList = allInvoices.filter((i) => i.creditCardId === card.id);
 
-    // Identifica fatura aberta ou cria se não existir
-    let openInvoice = cardInvList.find((i) => i.status === "open");
+    // Fatura do mês atual, conforme a data de fechamento do cartão
+    const dates = calculateInvoiceDates(today, card.closingDay, card.dueDay);
+    let currentInvoice = cardInvList.find((i) => i.referenceMonth === dates.referenceMonth);
 
-    if (!openInvoice) {
-      // Garante uma fatura aberta para o mês de referência atual
-      const dates = calculateInvoiceDates(today, card.closingDay, card.dueDay);
-      const newInvId = "inv_" + Math.random().toString(36).substring(2, 10);
-
-      await db.insert(cardInvoices).values({
-        id: newInvId,
-        creditCardId: card.id,
-        referenceMonth: dates.referenceMonth,
-        closingDate: dates.closingDate,
-        dueDate: dates.dueDate,
-        status: "open",
-      });
-
-      openInvoice = {
-        id: newInvId,
-        creditCardId: card.id,
-        referenceMonth: dates.referenceMonth,
-        closingDate: dates.closingDate,
-        dueDate: dates.dueDate,
-        status: "open",
-      };
-      cardInvList.push(openInvoice);
+    if (!currentInvoice) {
+      currentInvoice = await ensureInvoice(card.id, dates);
+      cardInvList.push(currentInvoice);
     }
 
-    // Calcula total de compras da fatura aberta
-    const openInvoicePurchases = allTransactions.filter(
-      (t) => t.invoiceId === openInvoice?.id
-    );
-    const currentInvoiceCents = openInvoicePurchases.reduce(
-      (sum, t) => sum + t.amountCents,
+    // Limite comprometido: tudo o que ainda falta pagar, inclusive parcelas futuras
+    const usedLimitCents = cardInvList.reduce(
+      (sum, i) => sum + getInvoiceTotals(i, card.name, allTransactions).outstandingCents,
       0
     );
-
-    // Calcula limite comprometido total (todas as faturas não pagas do cartão)
-    const unpaidInvoiceIds = new Set(
-      cardInvList.filter((i) => i.status !== "paid").map((i) => i.id)
-    );
-
-    const usedLimitCents = allTransactions
-      .filter((t) => t.creditCardId === card.id && t.invoiceId && unpaidInvoiceIds.has(t.invoiceId))
-      .reduce((sum, t) => sum + t.amountCents, 0);
 
     const availableLimitCents = Math.max(0, card.limitCents - usedLimitCents);
 
     const currentInvoiceWithTotal: CardInvoiceWithTotal = {
-      id: openInvoice.id,
-      creditCardId: openInvoice.creditCardId,
-      referenceMonth: openInvoice.referenceMonth,
-      closingDate: openInvoice.closingDate,
-      dueDate: openInvoice.dueDate,
-      status: openInvoice.status as InvoiceStatus,
-      totalCents: currentInvoiceCents,
+      id: currentInvoice.id,
+      creditCardId: currentInvoice.creditCardId,
+      referenceMonth: currentInvoice.referenceMonth,
+      closingDate: currentInvoice.closingDate,
+      dueDate: currentInvoice.dueDate,
+      status: getInvoiceDisplayStatus(currentInvoice, today),
+      ...getInvoiceTotals(currentInvoice, card.name, allTransactions),
     };
 
     results.push({
@@ -122,6 +93,13 @@ export async function getCreditCardsAction(): Promise<CreditCardWithDetails[]> {
       color: card.color,
       paymentAccountId: card.paymentAccountId,
       currentInvoice: currentInvoiceWithTotal,
+      dueCents: getCardDueCents(
+        card.id,
+        card.name,
+        dates.referenceMonth,
+        cardInvList,
+        allTransactions
+      ),
       usedLimitCents,
       availableLimitCents,
     });
@@ -176,17 +154,7 @@ export async function createCreditCardAction(data: {
 
   // 2. Cria a primeira fatura aberta inicial para o mês corrente
   const today = getLocalTodayDateString();
-  const dates = calculateInvoiceDates(today, data.closingDay, data.dueDay);
-  const invoiceId = "inv_" + Math.random().toString(36).substring(2, 10);
-
-  await db.insert(cardInvoices).values({
-    id: invoiceId,
-    creditCardId: cardId,
-    referenceMonth: dates.referenceMonth,
-    closingDate: dates.closingDate,
-    dueDate: dates.dueDate,
-    status: "open",
-  });
+  await ensureInvoice(cardId, calculateInvoiceDates(today, data.closingDay, data.dueDay));
 
   revalidatePath("/cartoes");
   revalidatePath("/");

@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import toast from "react-hot-toast";
+import { parseMoneyToCents } from "@/utils/money";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -77,6 +78,20 @@ export function QuickTransactionModal({
 
   const isCreditCard = creditCards.some((c) => c.id === paymentMethod);
 
+  // A lista de destino esconde a conta de origem, então o valor salvo precisa acompanhar
+  const destinationAccounts = accounts.filter((a) => a.id !== paymentMethod);
+  const destinationId = destinationAccounts.some((a) => a.id === transferToId)
+    ? transferToId
+    : destinationAccounts[0]?.id ?? "";
+
+  const handleTypeChange = (newType: TransactionType) => {
+    setType(newType);
+    setCategoryId("");
+    setLinkedGoalId("");
+    // Receita e transferência não usam cartão: volta para a primeira conta
+    if (newType !== "expense" && isCreditCard) setPaymentMethod(accounts[0]?.id ?? "");
+  };
+
   const handleDateChange = (newDate: string) => {
     setDate(newDate);
     const today = getLocalTodayDateString();
@@ -90,14 +105,11 @@ export function QuickTransactionModal({
       return;
     }
 
-    const normalizedAmount = amount.replace(/\./g, "").replace(",", ".");
-    const parsedAmount = parseFloat(normalizedAmount);
-    if (isNaN(parsedAmount) || parsedAmount <= 0) {
+    const amountCents = parseMoneyToCents(amount);
+    if (amountCents === null || amountCents <= 0) {
       toast.error("Informe um valor válido maior que zero");
       return;
     }
-
-    const amountCents = Math.round(parsedAmount * 100);
 
     try {
       setIsSubmitting(true);
@@ -111,6 +123,7 @@ export function QuickTransactionModal({
           installmentsCount: installments,
           purchaseDate: date,
           categoryId: categoryId || null,
+          linkedGoalId: linkedGoalId || null,
         });
 
         toast.success(
@@ -130,7 +143,7 @@ export function QuickTransactionModal({
           date,
           categoryId: type === "transfer" ? null : categoryId || null,
           bankAccountId,
-          transferToAccountId: type === "transfer" ? transferToId : null,
+          transferToAccountId: type === "transfer" ? destinationId : null,
           linkedGoalId: type === "expense" && linkedGoalId ? linkedGoalId : null,
           status,
           isForecast: false,
@@ -153,6 +166,7 @@ export function QuickTransactionModal({
       setDescription("");
       setAmount("");
       setInstallments(1);
+      setCategoryId("");
       setLinkedGoalId("");
       if (onSuccess) onSuccess();
       onClose();
@@ -180,7 +194,7 @@ export function QuickTransactionModal({
         <div className="grid grid-cols-3 gap-2 p-1 bg-background rounded-full border border-border">
           <button
             type="button"
-            onClick={() => setType("expense")}
+            onClick={() => handleTypeChange("expense")}
             className={`py-1.5 text-xs font-semibold rounded-full transition-all ${type === "expense"
                 ? "bg-expense/15 text-expense border border-expense/30 shadow-2xs"
                 : "text-muted hover:text-foreground"
@@ -190,7 +204,7 @@ export function QuickTransactionModal({
           </button>
           <button
             type="button"
-            onClick={() => setType("income")}
+            onClick={() => handleTypeChange("income")}
             className={`py-1.5 text-xs font-semibold rounded-full transition-all ${type === "income"
                 ? "bg-income/15 text-income border border-income/30 shadow-2xs"
                 : "text-muted hover:text-foreground"
@@ -200,7 +214,7 @@ export function QuickTransactionModal({
           </button>
           <button
             type="button"
-            onClick={() => setType("transfer")}
+            onClick={() => handleTypeChange("transfer")}
             className={`py-1.5 text-xs font-semibold rounded-full transition-all ${type === "transfer"
                 ? "bg-powder/30 text-navy dark:text-powder border border-powder/50 shadow-2xs"
                 : "text-muted hover:text-foreground"
@@ -214,6 +228,7 @@ export function QuickTransactionModal({
         <Input
           label="Valor"
           placeholder="0,00"
+          inputMode="decimal"
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
           leftAddon={<span className="font-bold text-foreground">R$</span>}
@@ -348,11 +363,10 @@ export function QuickTransactionModal({
             >
               <option value={1}>À vista (1x)</option>
               {Array.from({ length: 23 }, (_, i) => i + 2).map((num) => {
-                const total = parseFloat(amount.replace(/\./g, "").replace(",", ".")) || 0;
-                const parcelCents = total > 0 ? (total / num).toFixed(2) : "0,00";
+                const total = parseMoneyToCents(amount) ?? 0;
                 return (
                   <option key={num} value={num}>
-                    {num}x {total > 0 ? `de R$ ${parcelCents}` : ""}
+                    {num}x {total > 0 ? `de ${formatCurrency(Math.floor(total / num))}` : ""}
                   </option>
                 );
               })}
@@ -367,18 +381,16 @@ export function QuickTransactionModal({
               Conta de Destino
             </label>
             <select
-              value={transferToId}
+              value={destinationId}
               onChange={(e) => setTransferToId(e.target.value)}
               className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 shadow-xs"
               required
             >
-              {accounts
-                .filter((acc) => acc.id !== paymentMethod)
-                .map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name}
-                  </option>
-                ))}
+              {destinationAccounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.name}
+                </option>
+              ))}
             </select>
           </div>
         )}

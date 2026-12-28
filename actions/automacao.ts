@@ -3,14 +3,14 @@
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import {
-  categories,
-  creditCards,
   transactions,
-  weddingFundEntries,
   weddingInstallments,
   weddingItems,
 } from "@/lib/db/schema";
 import { requireUser } from "@/lib/session";
+import { deleteTransactionAction } from "@/actions/transacoes";
+import { syncWeddingFundEntry } from "@/lib/transaction-links";
+import { addDaysToIsoDate, getLocalTodayDateString } from "@/utils/dates";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 
 export interface PendingAutoTransaction {
@@ -123,23 +123,7 @@ export async function confirmAutoTransactionCategoryAction(
     })
     .where(and(eq(transactions.id, transactionId), eq(transactions.userId, user.id)));
 
-  // Se a categoria selecionada for a de Casamento, cria o aporte vinculado no casamento
-  const [cat] = await db
-    .select()
-    .from(categories)
-    .where(eq(categories.id, categoryId))
-    .limit(1);
-
-  if (cat?.systemKey === "wedding") {
-    const fundEntryId = "wfe_" + Math.random().toString(36).substring(2, 10);
-    await db.insert(weddingFundEntries).values({
-      id: fundEntryId,
-      amountCents: tx.amountCents,
-      date: tx.date,
-      note: tx.description,
-      linkedTransactionId: tx.id,
-    });
-  }
+  await syncWeddingFundEntry({ ...tx, categoryId });
 
   revalidatePath("/");
   revalidatePath("/financas");
@@ -152,17 +136,7 @@ export async function confirmAutoTransactionCategoryAction(
  * Descarta ou exclui uma movimentação automática não desejada.
  */
 export async function dismissAutoTransactionAction(transactionId: string) {
-  const user = await requireUser();
-
-  await db
-    .delete(transactions)
-    .where(and(eq(transactions.id, transactionId), eq(transactions.userId, user.id)));
-
-  revalidatePath("/");
-  revalidatePath("/financas");
-  revalidatePath("/calendario");
-
-  return { success: true };
+  return deleteTransactionAction(transactionId);
 }
 
 /**
@@ -174,12 +148,8 @@ export async function dismissAutoTransactionAction(transactionId: string) {
 export async function getDueRemindersAction(): Promise<RemindersSummary> {
   const user = await requireUser();
 
-  const now = new Date();
-  const todayIso = now.toISOString().split("T")[0];
-
-  const tomorrowDate = new Date(now);
-  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-  const tomorrowIso = tomorrowDate.toISOString().split("T")[0];
+  const todayIso = getLocalTodayDateString();
+  const tomorrowIso = addDaysToIsoDate(todayIso, 1);
 
   const reminders: DueReminder[] = [];
   let totalTodayCents = 0;

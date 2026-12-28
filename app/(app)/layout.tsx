@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { Fab } from "@/components/layout/Fab";
+import { notifyDataChanged } from "@/store/useDataRefresh";
 import { QuickTransactionModal } from "@/components/financas/QuickTransactionModal";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -35,6 +36,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <QuickTransactionModal
         isOpen={isQuickAddOpen}
         onClose={() => setIsQuickAddOpen(false)}
+        onSuccess={notifyDataChanged}
       />
     </div>
   );

@@ -43,7 +43,7 @@ export function BottomNav({ onQuickAdd }: BottomNavProps) {
   const initial = session?.user?.name ? session.user.name.charAt(0).toUpperCase() : "•";
 
   const isActive = (href: string) => {
-    if (href === "/") return pathname === "";
+    if (href === "/") return pathname === "/";
     return pathname.startsWith(href);
   };
 

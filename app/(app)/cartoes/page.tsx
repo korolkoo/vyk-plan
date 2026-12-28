@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
 import toast from "react-hot-toast";
 import { formatCurrency, formatDateShort } from "@/utils/format";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card";
@@ -46,6 +47,8 @@ export default function CartoesPage() {
     loadCards();
   }, [loadCards]);
 
+  useOnDataRefresh(loadCards);
+
   const handleEdit = (card: CreditCard) => {
     setCardToEdit(card);
     setIsModalOpen(true);
@@ -71,7 +74,7 @@ export default function CartoesPage() {
   const totalUsedLimitCents = cards.reduce((sum, c) => sum + c.usedLimitCents, 0);
   const totalAvailableLimitCents = cards.reduce((sum, c) => sum + c.availableLimitCents, 0);
   const totalOpenInvoicesCents = cards.reduce(
-    (sum, c) => sum + (c.currentInvoice?.totalCents || 0),
+    (sum, c) => sum + c.dueCents,
     0
   );
 
@@ -124,12 +127,12 @@ export default function CartoesPage() {
           </div>
 
           <div className="p-4 rounded-2xl bg-surface border border-border shadow-xs">
-            <span className="text-xs font-semibold text-muted">Faturas Abertas no Mês</span>
+            <span className="text-xs font-semibold text-muted">Faturas a Pagar</span>
             <p className="text-xl font-extrabold tabular text-expense mt-1">
               <MoneyText cents={totalOpenInvoicesCents} />
             </p>
             <p className="text-[11px] text-muted mt-1">
-              A vencer nos próximos dias
+              Fatura atual e atrasadas
             </p>
           </div>
         </div>

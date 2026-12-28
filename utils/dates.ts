@@ -36,6 +36,14 @@ export function getLocalCurrentMonthString(d: Date = new Date()): string {
   return `${year}-${String(month).padStart(2, "0")}`;
 }
 
+/**
+ * Soma dias a uma data YYYY-MM-DD sem sofrer efeito de fuso horário.
+ */
+export function addDaysToIsoDate(isoDate: string, days: number): string {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().split("T")[0];
+}
+
 /** Feriados nacionais fixos brasileiros (mês 1-indexado: dia) */
 const BRAZIL_FIXED_HOLIDAYS: Record<string, boolean> = {
   "01-01": true, // Confraternização Universal

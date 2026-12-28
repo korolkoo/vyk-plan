@@ -7,7 +7,8 @@ import {
   weddingItems,
 } from "@/lib/db/schema";
 import { and, eq, inArray, isNull } from "drizzle-orm";
-import { formatCurrency } from "@/utils/format";
+import { addDaysToIsoDate, getLocalTodayDateString } from "@/utils/dates";
+import { findUserByParam } from "@/utils/users";
 
 const DEFAULT_SECRET = process.env.NOTIFICATION_WEBHOOK_SECRET || "vyk_secret_notification";
 
@@ -26,26 +27,16 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const userParam = (request.nextUrl.searchParams.get("user") || "yuri").toLowerCase().trim();
+    const userParam = request.nextUrl.searchParams.get("user") || "yuri";
 
-    const allUsers = await db.select().from(user);
-    const targetUser =
-      allUsers.find(
-        (u) =>
-          u.name.toLowerCase().includes(userParam) ||
-          u.email.toLowerCase().includes(userParam)
-      ) || allUsers[0];
+    const targetUser = findUserByParam(await db.select().from(user), userParam);
 
     if (!targetUser) {
       return NextResponse.json({ error: "Usuário não encontrado." }, { status: 404 });
     }
 
-    const now = new Date();
-    const todayIso = now.toISOString().split("T")[0];
-
-    const tomorrowDate = new Date(now);
-    tomorrowDate.setDate(tomorrowDate.getDate() + 1);
-    const tomorrowIso = tomorrowDate.toISOString().split("T")[0];
+    const todayIso = getLocalTodayDateString();
+    const tomorrowIso = addDaysToIsoDate(todayIso, 1);
 
     // 1. Contas pendentes do usuário
     const pendingTxs = await db

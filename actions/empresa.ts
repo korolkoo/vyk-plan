@@ -9,6 +9,8 @@ import {
 import { requireUser } from "@/lib/session";
 import { eq, desc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getErrorMessage } from "@/utils/errors";
+import { getDaysRemaining } from "@/utils/format";
 
 export interface CompanySummaryData {
   settings: {
@@ -91,15 +93,9 @@ export async function getCompanyDataAction(): Promise<{
     }
 
     // 4. Dias restantes
-    let daysRemaining = 0;
-    if (settings.targetLaunchDate) {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const [year, month, day] = settings.targetLaunchDate.split("-").map(Number);
-      const target = new Date(year, month - 1, day);
-      const diffTime = target.getTime() - today.getTime();
-      daysRemaining = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
-    }
+    const daysRemaining = settings.targetLaunchDate
+      ? Math.max(0, getDaysRemaining(settings.targetLaunchDate))
+      : 0;
 
     return {
       success: true,
@@ -115,9 +111,9 @@ export async function getCompanyDataAction(): Promise<{
         costItems: costs.map((c) => ({
           id: c.id,
           name: c.name,
-          category: c.category as any,
+          category: c.category as CompanySummaryData["costItems"][number]["category"],
           amountCents: c.amountCents,
-          status: c.status as any,
+          status: c.status as CompanySummaryData["costItems"][number]["status"],
           notes: c.notes,
         })),
         fundEntries: funds.map((f) => ({
@@ -129,9 +125,9 @@ export async function getCompanyDataAction(): Promise<{
         })),
       },
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em getCompanyDataAction:", error);
-    return { success: false, error: error.message || "Erro ao carregar dados da empresa" };
+    return { success: false, error: getErrorMessage(error, "Erro ao carregar dados da empresa") };
   }
 }
 
@@ -158,8 +154,8 @@ export async function addCompanyFundEntryAction(data: {
 
     revalidatePath("/empresa");
     return { success: true, entryId };
-  } catch (error: any) {
-    return { success: false, error: error.message };
+  } catch (error: unknown) {
+    return { success: false, error: getErrorMessage(error, "Não foi possível concluir a operação") };
   }
 }
 
@@ -189,8 +185,8 @@ export async function createCompanyCostAction(data: {
 
     revalidatePath("/empresa");
     return { success: true, costId };
-  } catch (error: any) {
-    return { success: false, error: error.message };
+  } catch (error: unknown) {
+    return { success: false, error: getErrorMessage(error, "Não foi possível concluir a operação") };
   }
 }
 
@@ -208,8 +204,8 @@ export async function toggleCompanyCostStatusAction(
 
     revalidatePath("/empresa");
     return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message };
+  } catch (error: unknown) {
+    return { success: false, error: getErrorMessage(error, "Não foi possível concluir a operação") };
   }
 }
 
@@ -221,8 +217,8 @@ export async function deleteCompanyCostAction(id: string) {
 
     revalidatePath("/empresa");
     return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message };
+  } catch (error: unknown) {
+    return { success: false, error: getErrorMessage(error, "Não foi possível concluir a operação") };
   }
 }
 
@@ -243,8 +239,8 @@ export async function updateCompanySettingsAction(data: {
 
     revalidatePath("/empresa");
     return { success: true };
-  } catch (error: any) {
-    return { success: false, error: error.message };
+  } catch (error: unknown) {
+    return { success: false, error: getErrorMessage(error, "Não foi possível concluir a operação") };
   }
 }
 

@@ -8,8 +8,11 @@ import {
   weddingFundEntries,
 } from "@/lib/db/schema";
 import { requireUser } from "@/lib/session";
-import { eq, desc, sql, asc } from "drizzle-orm";
+import { eq, desc, asc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { getWeddingFundEntries } from "@/lib/transaction-links";
+import { getErrorMessage } from "@/utils/errors";
+import { getDaysRemaining } from "@/utils/format";
 
 export interface WeddingInstallmentItem {
   id: string;
@@ -146,14 +149,11 @@ export async function getWeddingDataAction(): Promise<{
     );
 
     // 4. Aportes no Cofrinho / Reserva
-    const fundRows = await db
-      .select()
-      .from(weddingFundEntries)
-      .orderBy(desc(weddingFundEntries.date));
+    const fundRows = await getWeddingFundEntries();
 
-    let reserveCents = 0;
+    let contributedCents = 0;
     const fundEntries: WeddingFundEntryItem[] = fundRows.map((f) => {
-      reserveCents += f.amountCents;
+      contributedCents += f.amountCents;
       return {
         id: f.id,
         amountCents: f.amountCents,
@@ -162,6 +162,9 @@ export async function getWeddingDataAction(): Promise<{
         linkedTransactionId: f.linkedTransactionId,
       };
     });
+
+    // As parcelas são pagas com a reserva, então ela diminui conforme são quitadas
+    const reserveCents = Math.max(0, contributedCents - totalPaidFromInstallments);
 
     // 5. Cálculos derivados
     const targetBudgetCents = Math.max(
@@ -180,15 +183,9 @@ export async function getWeddingDataAction(): Promise<{
       targetBudgetCents - totalCoveredCents
     );
 
-    let daysRemaining = 0;
-    if (settingsRow.weddingDate) {
-      const today = new Date();
-      today.setHours(0, 0, 0, 0);
-      const [year, month, day] = settingsRow.weddingDate.split("-").map(Number);
-      const target = new Date(year, month - 1, day);
-      const diffTime = target.getTime() - today.getTime();
-      daysRemaining = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
-    }
+    const daysRemaining = settingsRow.weddingDate
+      ? Math.max(0, getDaysRemaining(settingsRow.weddingDate))
+      : 0;
 
     // Projeção simples de quitação: estimativa baseada na média ou 3 meses antes da data
     let projectedPayoffDate: string | null = null;
@@ -217,9 +214,9 @@ export async function getWeddingDataAction(): Promise<{
         fundEntries,
       },
     };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em getWeddingDataAction:", error);
-    return { success: false, error: error.message || "Falha ao carregar dados do casamento" };
+    return { success: false, error: getErrorMessage(error, "Falha ao carregar dados do casamento") };
   }
 }
 
@@ -245,9 +242,9 @@ export async function updateWeddingSettingsAction(data: {
     revalidatePath("/casamento");
     revalidatePath("/");
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em updateWeddingSettingsAction:", error);
-    return { success: false, error: error.message || "Erro ao atualizar configurações" };
+    return { success: false, error: getErrorMessage(error, "Erro ao atualizar configurações") };
   }
 }
 
@@ -290,8 +287,8 @@ export async function createWeddingItemAction(data: {
     const count = data.installmentsCount || 1;
     if (count > 0 && data.firstDueDate) {
       const [yearStr, monthStr, dayStr] = data.firstDueDate.split("-");
-      let startYear = parseInt(yearStr, 10);
-      let startMonth = parseInt(monthStr, 10); // 1 a 12
+      const startYear = parseInt(yearStr, 10);
+      const startMonth = parseInt(monthStr, 10); // 1 a 12
       const dueDay = parseInt(dayStr, 10);
 
       const baseAmount = Math.floor(data.totalCents / count);
@@ -327,9 +324,9 @@ export async function createWeddingItemAction(data: {
     revalidatePath("/");
     revalidatePath("/calendario");
     return { success: true, itemId };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em createWeddingItemAction:", error);
-    return { success: false, error: error.message || "Erro ao salvar item" };
+    return { success: false, error: getErrorMessage(error, "Erro ao salvar item") };
   }
 }
 
@@ -366,9 +363,9 @@ export async function updateWeddingItemAction(
     revalidatePath("/");
     revalidatePath("/calendario");
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em updateWeddingItemAction:", error);
-    return { success: false, error: error.message || "Erro ao atualizar item" };
+    return { success: false, error: getErrorMessage(error, "Erro ao atualizar item") };
   }
 }
 
@@ -385,9 +382,9 @@ export async function deleteWeddingItemAction(id: string) {
     revalidatePath("/");
     revalidatePath("/calendario");
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em deleteWeddingItemAction:", error);
-    return { success: false, error: error.message || "Erro ao excluir item" };
+    return { success: false, error: getErrorMessage(error, "Erro ao excluir item") };
   }
 }
 
@@ -412,9 +409,9 @@ export async function toggleWeddingInstallmentPaidAction(
     revalidatePath("/");
     revalidatePath("/calendario");
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em toggleWeddingInstallmentPaidAction:", error);
-    return { success: false, error: error.message || "Erro ao atualizar parcela" };
+    return { success: false, error: getErrorMessage(error, "Erro ao atualizar parcela") };
   }
 }
 
@@ -445,9 +442,9 @@ export async function addWeddingFundEntryAction(data: {
     revalidatePath("/casamento");
     revalidatePath("/");
     return { success: true, entryId };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em addWeddingFundEntryAction:", error);
-    return { success: false, error: error.message || "Erro ao registrar aporte" };
+    return { success: false, error: getErrorMessage(error, "Erro ao registrar aporte") };
   }
 }
 
@@ -463,8 +460,8 @@ export async function deleteWeddingFundEntryAction(entryId: string) {
     revalidatePath("/casamento");
     revalidatePath("/");
     return { success: true };
-  } catch (error: any) {
+  } catch (error: unknown) {
     console.error("Erro em deleteWeddingFundEntryAction:", error);
-    return { success: false, error: error.message || "Erro ao excluir aporte" };
+    return { success: false, error: getErrorMessage(error, "Erro ao excluir aporte") };
   }
 }
