@@ -13,7 +13,7 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(message.title ?? "vyk", {
       body: message.body ?? "Abra o app para ver.",
-      icon: "/icon-192.png",
+      icon: "/icon-192.png?v=2",
       badge: "/badge-96.png",
       tag: message.tag,
       data: { url: message.url ?? "/" },

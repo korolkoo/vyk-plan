@@ -30,8 +30,8 @@ export const metadata: Metadata = {
     title: "vyk",
   },
   icons: {
-    icon: "/icon.svg",
-    apple: "/apple-icon.png",
+    icon: "/icon.svg?v=2",
+    apple: "/apple-icon.png?v=2",
   },
 };
 

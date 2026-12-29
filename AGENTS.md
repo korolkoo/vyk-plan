@@ -325,6 +325,7 @@ Decisões de regra (2026-10-22 e 2026-10-24):
 
 ## 10. Changelog
 
+- **2026-12-28** — Ícone do atalho com a logo centralizada pelo peso visual (a perna do "y" empurrava o resto para cima). Endereços com `?v=2`.
 - **2026-12-28** — Avisos no celular:
   - **Contas a vencer**: aviso diário com contas, faturas e parcelas do casamento, mesmo com o app fechado. Liga em Configurações.
   - **Lembrete da tela de início** agora inclui as faturas de cartão, que ficavam de fora.
