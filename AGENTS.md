@@ -163,8 +163,12 @@ vyk-plan/
 - No individual, o dinheiro destinado aparece só como categoria "Casamento" (não o item).
 
 ### V2+ (backlog)
-- Captura automática de transações (notificações do celular / Open Finance).
-  → Preparar desde já: campo `source` ('manual' | 'auto') em `transactions`.
+- **Open Finance** no lugar da captura por notificação (ideia guardada em 2026-12-28, sem data):
+  - Hoje a captura só entende o Banrisul e depende do MacroDroid no Android.
+  - Opção estudada: Pluggy Passport, gratuito para uso pessoal (até 5 conexões por titular), com os principais bancos.
+    Guia: https://docs.pluggy.ai/en/docs/guides/meu-pluggy-personal-use
+  - Começar com uma pessoa só. Tudo entra como "a confirmar" (`source = 'auto'`), sem duplicar o que foi lançado à mão.
+  - A confirmar antes: de quanto em quanto tempo atualiza e se traz a poupança. Usar `/v2/transactions`.
 - Relatórios/gráficos, comparação mês a mês.
 - Importar extrato (OFX/CSV), anexos de comprovante/contrato.
 
