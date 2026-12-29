@@ -6,6 +6,7 @@ import type {
   Category,
   CreditCard,
   GoalWithProgress,
+  HistoryEntry,
   Recurrence,
   Transaction,
 } from "@/types/types";
@@ -84,3 +85,8 @@ export const mockGoals: GoalWithProgress[] = [
   { id: "goal_reserva", userId: U, name: "Reserva de emergência", targetCents: 2000000, targetDate: "2027-06-30", icon: "ShieldCheck", color: "#2F9E6F", savedCents: 650000 },
   { id: "goal_viagem", userId: U, name: "Lua de mel", targetCents: 1500000, targetDate: null, icon: "Plane", color: "#A3C5EB", savedCents: 320000 },
 ];
+
+export const mockHistory: HistoryEntry[] = mockTransactions.map((tx) => ({
+  ...tx,
+  createdAt: `${tx.date}T15:00:00.000Z`,
+}));

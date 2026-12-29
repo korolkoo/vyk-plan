@@ -31,19 +31,19 @@ export const metadata: Metadata = {
   },
   icons: {
     icon: "/icon.svg",
-    apple: "/icon.svg",
+    apple: "/apple-icon.png",
   },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: "cover",
+  // O teclado encolhe a tela em vez de cobrir o botão de salvar
+  interactiveWidget: "resizes-content",
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F6F9FE" },
-    { media: "(prefers-color-scheme: dark)", color: "#0B1A2E" },
+    { media: "(prefers-color-scheme: light)", color: "#f6f9fe" },
+    { media: "(prefers-color-scheme: dark)", color: "#0b1a2e" },
   ],
 };
 

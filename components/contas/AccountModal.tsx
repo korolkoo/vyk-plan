@@ -1,19 +1,20 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import toast from "react-hot-toast";
-import { parseMoneyToCents } from "@/utils/money";
-import { Modal } from "@/components/ui/Modal";
+import { Landmark, PiggyBank, TrendingUp, Wallet } from "lucide-react";
+import { archiveAccountAction, createAccountAction, updateAccountAction } from "@/actions/contas";
+import { Chip } from "@/components/ui/Chip";
+import { ColorPicker } from "@/components/ui/ColorPicker";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
-import { Button } from "@/components/ui/Button";
+import { FormFooter } from "@/components/ui/FormFooter";
 import { Input } from "@/components/ui/Input";
-import {
-  createAccountAction,
-  updateAccountAction,
-  archiveAccountAction,
-} from "@/actions/contas";
+import { Modal } from "@/components/ui/Modal";
+import { MoneyInput } from "@/components/ui/MoneyInput";
+import { Switch } from "@/components/ui/Switch";
+import { getErrorMessage } from "@/utils/errors";
+import { formatCurrency } from "@/utils/format";
 import type { BankAccountType, BankAccountWithBalance } from "@/types/types";
-import { Landmark, PiggyBank, Wallet, TrendingUp, Trash2 } from "lucide-react";
 
 interface AccountModalProps {
   isOpen: boolean;
@@ -22,232 +23,140 @@ interface AccountModalProps {
   onSuccess?: () => void;
 }
 
-const PRESET_COLORS = [
-  "#173B64", // Navy Blue (VYK)
-  "#8A05BE", // Nubank Roxo
-  "#FF7A00", // Inter Laranja
-  "#2F9E6F", // Verde Poupança
-  "#A3C5EB", // Powder Blue (VYK)
-  "#E8A33D", // Carteira Amarelo
-  "#005CA9", // Caixa Azul
-  "#CC092F", // Santander Vermelho
+const COLORS = [
+  { name: "Azul vyk", hex: "#173B64" },
+  { name: "Roxo", hex: "#8A05BE" },
+  { name: "Laranja", hex: "#FF7A00" },
+  { name: "Verde", hex: "#2F9E6F" },
+  { name: "Azul claro", hex: "#A3C5EB" },
+  { name: "Amarelo", hex: "#E8A33D" },
+  { name: "Azul", hex: "#005CA9" },
+  { name: "Vermelho", hex: "#CC092F" },
 ];
 
-const ACCOUNT_TYPES: { type: BankAccountType; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { type: "checking", label: "Conta Corrente", icon: Landmark },
+export const ACCOUNT_TYPES: {
+  type: BankAccountType;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { type: "checking", label: "Conta corrente", icon: Landmark },
   { type: "savings", label: "Poupança", icon: PiggyBank },
-  { type: "wallet", label: "Carteira / Dinheiro", icon: Wallet },
+  { type: "wallet", label: "Dinheiro", icon: Wallet },
   { type: "investment", label: "Investimento", icon: TrendingUp },
 ];
 
-export function AccountModal({
-  isOpen,
-  onClose,
-  accountToEdit,
-  onSuccess,
-}: AccountModalProps) {
-  const isEditing = !!accountToEdit;
+export function AccountModal({ isOpen, ...props }: AccountModalProps) {
+  return isOpen ? <AccountForm {...props} /> : null;
+}
 
-  const [name, setName] = useState("");
-  const [type, setType] = useState<BankAccountType>("checking");
-  const [balanceInput, setBalanceInput] = useState("");
-  const [color, setColor] = useState(PRESET_COLORS[0]);
-  const [isLoading, setIsLoading] = useState(false);
+function AccountForm({ onClose, accountToEdit, onSuccess }: Omit<AccountModalProps, "isOpen">) {
+  const initialCents = accountToEdit?.initialBalanceCents ?? 0;
+  const [name, setName] = useState(accountToEdit?.name ?? "");
+  const [type, setType] = useState<BankAccountType>(accountToEdit?.type ?? "checking");
+  const [cents, setCents] = useState(Math.abs(initialCents));
+  const [isNegative, setIsNegative] = useState(initialCents < 0);
+  const [color, setColor] = useState(accountToEdit?.color || COLORS[0].hex);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isArchiving, setIsArchiving] = useState(false);
 
-  useEffect(() => {
-    if (accountToEdit) {
-      setName(accountToEdit.name);
-      setType(accountToEdit.type);
-      setBalanceInput((accountToEdit.initialBalanceCents / 100).toFixed(2).replace(".", ","));
-      setColor(accountToEdit.color || PRESET_COLORS[0]);
-    } else {
-      setName("");
-      setType("checking");
-      setBalanceInput("0,00");
-      setColor(PRESET_COLORS[0]);
-    }
-  }, [accountToEdit, isOpen]);
+  const initialBalanceCents = isNegative ? -cents : cents;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      toast.error("Informe o nome da conta");
-      return;
-    }
-
-    // Campo vazio vale zero; texto inválido não pode zerar o saldo em silêncio
-    const initialBalanceCents = parseMoneyToCents(balanceInput || "0");
-    if (initialBalanceCents === null) {
-      toast.error("Informe um saldo válido");
-      return;
-    }
-
-    setIsLoading(true);
-
     try {
-      if (isEditing && accountToEdit) {
-        await updateAccountAction(accountToEdit.id, {
-          name,
-          type,
-          initialBalanceCents,
-          color,
-        });
-        toast.success("Conta atualizada com sucesso!");
-      } else {
-        await createAccountAction({
-          name,
-          type,
-          initialBalanceCents,
-          color,
-        });
-        toast.success("Conta criada com sucesso!");
-      }
-
+      setIsSaving(true);
+      const data = { name: name.trim(), type, initialBalanceCents, color };
+      if (accountToEdit) await updateAccountAction(accountToEdit.id, data);
+      else await createAccountAction(data);
+      toast.success(accountToEdit ? "Alteração salva" : "Conta criada");
       onSuccess?.();
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Erro ao salvar conta.";
-      toast.error(msg);
-    } finally {
-      setIsLoading(false);
+      toast.error(getErrorMessage(err, "Não foi possível salvar. Tente de novo."));
+      setIsSaving(false);
     }
   };
 
-  const [isConfirmArchiveOpen, setIsConfirmArchiveOpen] = useState(false);
-
-  const handleConfirmArchive = async () => {
+  const handleArchive = async () => {
     if (!accountToEdit) return;
-
-    setIsLoading(true);
     try {
       await archiveAccountAction(accountToEdit.id);
-      toast.success("Conta arquivada com sucesso!");
-      setIsConfirmArchiveOpen(false);
+      toast.success("Conta arquivada");
       onSuccess?.();
       onClose();
-    } catch {
-      toast.error("Erro ao arquivar conta.");
-    } finally {
-      setIsLoading(false);
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, "Não foi possível arquivar. Tente de novo."));
     }
   };
+
+  // O saldo de hoje é o inicial mais tudo que já entrou e saiu
+  const helperText = accountToEdit
+    ? `Com esse valor, o saldo de hoje fica em ${formatCurrency(
+        accountToEdit.currentBalanceCents - accountToEdit.initialBalanceCents + initialBalanceCents
+      )}. Compare com o app do banco.`
+    : "Quanto tem na conta agora.";
 
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
-      title={isEditing ? "Editar Conta" : "Nova Conta Bancária"}
-      description="Gerencie suas contas correntes, investimentos ou dinheiro em espécie."
+      title={accountToEdit ? "Editar conta" : "Nova conta"}
+      footer={
+        <FormFooter
+          form="account-form"
+          label={accountToEdit ? "Salvar" : "Criar conta"}
+          isLoading={isSaving}
+          disabled={!name.trim()}
+          onDelete={accountToEdit ? () => setIsArchiving(true) : undefined}
+          deleteLabel="Arquivar"
+        />
+      }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Nome */}
+      <form id="account-form" onSubmit={handleSubmit} className="space-y-5">
         <Input
-          label="Nome da Conta"
-          placeholder="Ex: Nubank, Inter, Carteira..."
+          id="account-name"
+          label="Nome"
+          placeholder="Banrisul, Nubank, carteira"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          required
-          autoFocus
+          autoFocus={!accountToEdit}
         />
 
-        {/* Tipo de Conta */}
-        <div className="space-y-1.5 text-left">
-          <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-            Tipo de Conta
-          </label>
+        <fieldset>
+          <legend className="text-sm font-medium mb-1.5">Tipo</legend>
           <div className="grid grid-cols-2 gap-2">
-            {ACCOUNT_TYPES.map((t) => {
-              const Icon = t.icon;
-              const isSelected = type === t.type;
-              return (
-                <button
-                  key={t.type}
-                  type="button"
-                  onClick={() => setType(t.type)}
-                  className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs font-semibold transition-all ${
-                    isSelected
-                      ? "bg-accent/20 border-accent/60 text-foreground shadow-2xs"
-                      : "bg-surface border-border text-muted hover:text-foreground hover:bg-background"
-                  }`}
-                >
-                  <Icon className="w-4 h-4 text-navy dark:text-naples shrink-0" />
-                  <span className="truncate">{t.label}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Saldo Inicial */}
-        <Input
-          label="Saldo Inicial"
-          placeholder="0,00"
-          value={balanceInput}
-          onChange={(e) => setBalanceInput(e.target.value)}
-          leftAddon={<span className="font-bold text-foreground">R$</span>}
-          helperText="Saldo com o qual você está iniciando o controle desta conta."
-        />
-
-        {/* Seletor de Cor */}
-        <div className="space-y-1.5 text-left">
-          <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-            Cor de Identificação
-          </label>
-          <div className="flex items-center gap-2 flex-wrap pt-1">
-            {PRESET_COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setColor(c)}
-                className={`w-7 h-7 rounded-full transition-transform border-2 ${
-                  color === c ? "scale-110 border-foreground shadow-xs" : "border-transparent hover:scale-105"
-                }`}
-                style={{ backgroundColor: c }}
-                aria-label={`Selecionar cor ${c}`}
-              />
+            {ACCOUNT_TYPES.map(({ type: value, label, icon: Icon }) => (
+              <Chip key={value} selected={type === value} onClick={() => setType(value)}>
+                <Icon className="w-4 h-4 shrink-0" />
+                {label}
+              </Chip>
             ))}
           </div>
-        </div>
+        </fieldset>
 
-        {/* Botões de Ação */}
-        <div className="flex items-center justify-between pt-4 border-t border-border/60">
-          {isEditing ? (
-            <button
-              type="button"
-              onClick={() => setIsConfirmArchiveOpen(true)}
-              className="text-xs text-expense hover:underline flex items-center gap-1 p-1"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Arquivar Conta</span>
-            </button>
-          ) : (
-            <div />
-          )}
+        <MoneyInput
+          id="account-balance"
+          label={accountToEdit ? "Saldo inicial" : "Saldo"}
+          cents={cents}
+          onChange={setCents}
+          helperText={helperText}
+        />
+        {(type === "checking" || isNegative) && (
+          <Switch label="Estava no negativo" checked={isNegative} onChange={setIsNegative} />
+        )}
 
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="ghost" onClick={onClose} disabled={isLoading}>
-              Cancelar
-            </Button>
-            <Button type="submit" variant="primary" isLoading={isLoading}>
-              {isEditing ? "Salvar Alterações" : "Criar Conta"}
-            </Button>
-          </div>
-        </div>
+        <ColorPicker label="Cor" options={COLORS} value={color} onChange={setColor} />
       </form>
 
-      {/* Modal In-App de Confirmação de Arquivamento */}
-      {isConfirmArchiveOpen && accountToEdit && (
-        <ConfirmModal
-          isOpen={isConfirmArchiveOpen}
-          onClose={() => setIsConfirmArchiveOpen(false)}
-          onConfirm={handleConfirmArchive}
-          title="Arquivar Conta Bancária"
-          description={`Tem certeza que deseja arquivar a conta "${accountToEdit.name}"? Ela não aparecerá mais nos saldos principais.`}
-          confirmText="Arquivar Conta"
-          cancelText="Cancelar"
-          variant="warning"
-        />
-      )}
+      <ConfirmModal
+        isOpen={isArchiving}
+        onClose={() => setIsArchiving(false)}
+        onConfirm={handleArchive}
+        title="Arquivar conta?"
+        description={`"${accountToEdit?.name}" deixa de aparecer e de contar no total. Os lançamentos continuam guardados.`}
+        confirmText="Arquivar"
+        variant="warning"
+      />
     </Modal>
   );
 }

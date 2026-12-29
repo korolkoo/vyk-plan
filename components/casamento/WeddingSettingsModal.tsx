@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import toast from "react-hot-toast";
-import { Modal } from "@/components/ui/Modal";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
 import { updateWeddingSettingsAction } from "@/actions/casamento";
+import { FormFooter } from "@/components/ui/FormFooter";
+import { Input } from "@/components/ui/Input";
+import { Modal } from "@/components/ui/Modal";
+import { MoneyInput } from "@/components/ui/MoneyInput";
+import { getErrorMessage } from "@/utils/errors";
 
 interface WeddingSettingsModalProps {
   isOpen: boolean;
@@ -15,124 +17,61 @@ interface WeddingSettingsModalProps {
   onSuccess?: () => void;
 }
 
-export function WeddingSettingsModal({
-  isOpen,
+export function WeddingSettingsModal({ isOpen, ...props }: WeddingSettingsModalProps) {
+  return isOpen ? <WeddingSettingsForm {...props} /> : null;
+}
+
+function WeddingSettingsForm({
   onClose,
   currentDate,
   currentBudgetCents,
   onSuccess,
-}: WeddingSettingsModalProps) {
-  const [weddingDate, setWeddingDate] = useState("");
-  const [budgetInput, setBudgetInput] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-
-  useEffect(() => {
-    if (isOpen) {
-      setWeddingDate(currentDate || "");
-      if (currentBudgetCents && currentBudgetCents > 0) {
-        setBudgetInput(
-          (currentBudgetCents / 100).toFixed(2).replace(".", ",")
-        );
-      } else {
-        setBudgetInput("");
-      }
-    }
-  }, [isOpen, currentDate, currentBudgetCents]);
-
-  const parseCurrencyInput = (value: string): number => {
-    const cleaned = value.replace(/\D/g, "");
-    return parseInt(cleaned, 10) || 0;
-  };
-
-  const handleCurrencyChange = (value: string) => {
-    const numeric = value.replace(/\D/g, "");
-    if (!numeric) {
-      setBudgetInput("");
-      return;
-    }
-    const cents = parseInt(numeric, 10);
-    setBudgetInput((cents / 100).toFixed(2).replace(".", ","));
-  };
+}: Omit<WeddingSettingsModalProps, "isOpen">) {
+  const [weddingDate, setWeddingDate] = useState(currentDate ?? "");
+  const [budgetCents, setBudgetCents] = useState(currentBudgetCents ?? 0);
+  const [isSaving, setIsSaving] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsLoading(true);
-
     try {
-      const budgetCents = parseCurrencyInput(budgetInput);
+      setIsSaving(true);
       const res = await updateWeddingSettingsAction({
         weddingDate: weddingDate || null,
-        totalBudgetCents: budgetCents > 0 ? budgetCents : null,
+        totalBudgetCents: budgetCents || null,
       });
-
-      if (!res.success) {
-        toast.error(res.error || "Erro ao atualizar");
-        setIsLoading(false);
-        return;
-      }
-
-      toast.success("Configurações do casamento salvas!");
+      if (!res.success) throw new Error(res.error);
+      toast.success("Alteração salva");
       onSuccess?.();
       onClose();
-    } catch {
-      toast.error("Erro ao salvar");
-    } finally {
-      setIsLoading(false);
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, "Não foi possível salvar. Tente de novo."));
+      setIsSaving(false);
     }
   };
 
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
-      title="Configurações do Casamento"
-      description="Defina a data do casamento e a meta total de orçamento."
+      title="Data e orçamento"
       maxWidth="sm"
+      footer={<FormFooter form="wedding-settings-form" label="Salvar" isLoading={isSaving} />}
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1.5">
-            Data do Casamento
-          </label>
-          <Input
-            type="date"
-            value={weddingDate}
-            onChange={(e) => setWeddingDate(e.target.value)}
-          />
-        </div>
-
-        <div>
-          <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1.5">
-            Orçamento Total Estimado (R$)
-          </label>
-          <div className="relative">
-            <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">
-              R$
-            </span>
-            <Input
-              type="text"
-              value={budgetInput}
-              onChange={(e) => handleCurrencyChange(e.target.value)}
-              placeholder="0,00"
-              inputMode="decimal"
-              className="pl-9 font-semibold tabular"
-            />
-          </div>
-        </div>
-
-        <div className="flex items-center justify-end gap-2 pt-4 border-t border-border mt-6">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={onClose}
-            disabled={isLoading}
-          >
-            Cancelar
-          </Button>
-          <Button type="submit" variant="primary" isLoading={isLoading}>
-            Salvar
-          </Button>
-        </div>
+      <form id="wedding-settings-form" onSubmit={handleSubmit} className="space-y-5">
+        <Input
+          id="wedding-date"
+          label="Dia do casamento"
+          type="date"
+          value={weddingDate}
+          onChange={(e) => setWeddingDate(e.target.value)}
+        />
+        <MoneyInput
+          id="wedding-budget"
+          label="Quanto pretendem gastar"
+          cents={budgetCents}
+          onChange={setBudgetCents}
+          helperText="Se os fornecedores passarem desse valor, vale a soma deles."
+        />
       </form>
     </Modal>
   );

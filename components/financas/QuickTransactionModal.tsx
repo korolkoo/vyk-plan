@@ -1,438 +1,452 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { parseMoneyToCents } from "@/utils/money";
-import { Modal } from "@/components/ui/Modal";
+import { CalendarDays, CreditCard, Landmark, Minus, Plus, Target } from "lucide-react";
 import { Button } from "@/components/ui/Button";
+import { CategoryIcon } from "@/components/ui/CategoryIcon";
+import { Chip, ChipRow } from "@/components/ui/Chip";
 import { Input } from "@/components/ui/Input";
-import { getAccountsAction } from "@/actions/contas";
-import { getCategoriesAction } from "@/actions/categorias";
+import { Modal } from "@/components/ui/Modal";
+import { MoneyInput } from "@/components/ui/MoneyInput";
+import { Switch } from "@/components/ui/Switch";
+import { Segmented } from "@/components/ui/Segmented";
+import { Select } from "@/components/ui/Select";
 import { getCreditCardsAction } from "@/actions/cartoes";
-import { getGoalsAction, type GoalWithDetails } from "@/actions/metas";
-import { createTransactionAction } from "@/actions/transacoes";
+import { getCategoriesAction } from "@/actions/categorias";
+import { getAccountsAction } from "@/actions/contas";
 import { createInstallmentPurchaseAction } from "@/actions/faturas";
-import { getLocalTodayDateString } from "@/utils/dates";
-import { formatCurrency } from "@/utils/format";
-import type { BankAccountWithBalance, Category, CreditCardWithDetails, TransactionStatus, TransactionType } from "@/types/types";
+import { getGoalsAction, type GoalWithDetails } from "@/actions/metas";
+import { createTransactionAction, getEntrySuggestionsAction } from "@/actions/transacoes";
+import { addDaysToIsoDate, getLocalTodayDateString } from "@/utils/dates";
+import { getErrorMessage } from "@/utils/errors";
+import { formatCurrency, formatDate } from "@/utils/format";
+import type { EntrySuggestion, EntrySuggestions } from "@/utils/suggestions";
+import type {
+  BankAccountWithBalance,
+  Category,
+  CreditCardWithDetails,
+  TransactionType,
+} from "@/types/types";
 
 interface QuickTransactionModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess?: () => void;
-  initialDate?: string;
+  /** Dia já escolhido, vindo do calendário */
+  initialDate?: string | null;
 }
 
-export function QuickTransactionModal({
-  isOpen,
-  onClose,
-  onSuccess,
-  initialDate,
-}: QuickTransactionModalProps) {
-  const [type, setType] = useState<TransactionType>("expense");
-  const [description, setDescription] = useState("");
-  const [amount, setAmount] = useState("");
-  const [date, setDate] = useState("");
-  const [categoryId, setCategoryId] = useState("");
-  const [paymentMethod, setPaymentMethod] = useState("");
-  const [installments, setInstallments] = useState(1);
-  const [transferToId, setTransferToId] = useState("");
-  const [linkedGoalId, setLinkedGoalId] = useState("");
-  const [status, setStatus] = useState<TransactionStatus>("paid");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+interface FormOptions {
+  accounts: BankAccountWithBalance[];
+  cards: CreditCardWithDetails[];
+  categories: Category[];
+  goals: GoalWithDetails[];
+  suggestions: EntrySuggestions;
+}
 
-  const [accounts, setAccounts] = useState<BankAccountWithBalance[]>([]);
-  const [creditCards, setCreditCards] = useState<CreditCardWithDetails[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [goals, setGoals] = useState<GoalWithDetails[]>([]);
+const NO_SUGGESTIONS: EntrySuggestions = {
+  frequent: [],
+  categoryUsage: {},
+  lastSourceId: { income: null, expense: null },
+};
+
+const MAX_INSTALLMENTS = 24;
+
+const TYPE_OPTIONS: { value: TransactionType; label: string }[] = [
+  { value: "expense", label: "Gastei" },
+  { value: "income", label: "Recebi" },
+  { value: "transfer", label: "Transferi" },
+];
+
+const SAVE_LABEL: Record<TransactionType, string> = {
+  expense: "Salvar gasto",
+  income: "Salvar recebimento",
+  transfer: "Salvar transferência",
+};
+
+export function QuickTransactionModal({ isOpen, ...props }: QuickTransactionModalProps) {
+  // Montado só quando abre: cada lançamento começa limpo
+  return isOpen ? <QuickTransactionForm {...props} /> : null;
+}
+
+function QuickTransactionForm({ onClose, onSuccess, initialDate }: Omit<QuickTransactionModalProps, "isOpen">) {
+  const [today] = useState(() => getLocalTodayDateString());
+  const yesterday = addDaysToIsoDate(today, -1);
+
+  const [options, setOptions] = useState<FormOptions | null>(null);
+  const [type, setType] = useState<TransactionType>("expense");
+  const [cents, setCents] = useState(0);
+  const [description, setDescription] = useState("");
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [sourceId, setSourceId] = useState<string | null>(null);
+  const [destinationId, setDestinationId] = useState<string | null>(null);
+  const [date, setDate] = useState(initialDate ?? today);
+  const [isPaid, setIsPaid] = useState((initialDate ?? today) <= today);
+  const [installments, setInstallments] = useState(1);
+  const [goalId, setGoalId] = useState("");
+  const [errors, setErrors] = useState<{ amount?: string; description?: string; source?: string }>({});
+  const [isSaving, setIsSaving] = useState(false);
+  const dateInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (isOpen) {
-      const initialDateVal = initialDate || getLocalTodayDateString();
-      setDate(initialDateVal);
-      const today = getLocalTodayDateString();
-      setStatus(initialDateVal > today ? "pending" : "paid");
-      setLinkedGoalId("");
-      Promise.all([
-        getAccountsAction(),
-        getCreditCardsAction(),
-        getCategoriesAction(),
-        getGoalsAction(),
-      ]).then(([accs, cards, cats, goalsRes]) => {
-        setAccounts(accs);
-        setCreditCards(cards);
-        setCategories(cats);
-        if (goalsRes.success && goalsRes.goals) {
-          setGoals(goalsRes.goals);
-        }
+    let isActive = true;
+    Promise.all([
+      getAccountsAction(),
+      getCreditCardsAction(),
+      getCategoriesAction(),
+      getGoalsAction(),
+      // Os atalhos são um extra: sem eles o formulário funciona igual
+      getEntrySuggestionsAction().catch(() => NO_SUGGESTIONS),
+    ])
+      .then(([accounts, cards, categories, goalsResult, suggestions]) => {
+        if (!isActive) return;
+        setOptions({ accounts, cards, categories, goals: goalsResult.goals ?? [], suggestions });
+      })
+      .catch((err: unknown) => toast.error(getErrorMessage(err, "Não foi possível carregar suas contas")));
+    return () => {
+      isActive = false;
+    };
+  }, []);
 
-        if (accs.length > 0 && !paymentMethod) {
-          setPaymentMethod(accs[0].id);
-        }
-        if (accs.length > 1 && !transferToId) {
-          setTransferToId(accs[1].id);
-        }
-      });
-    }
-  }, [isOpen]);
+  const accounts = options?.accounts ?? [];
+  const cards = type === "expense" ? options?.cards ?? [] : [];
+  const suggestions = options?.suggestions ?? NO_SUGGESTIONS;
 
-  const isCreditCard = creditCards.some((c) => c.id === paymentMethod);
+  // Sem escolha, usa a última conta usada; se ela não existir mais, a primeira
+  const sourceIds = [...accounts.map((a) => a.id), ...cards.map((c) => c.id)];
+  const preferred = [sourceId, type === "transfer" ? null : suggestions.lastSourceId[type]];
+  const activeSourceId = preferred.find((id) => id && sourceIds.includes(id)) ?? sourceIds[0] ?? null;
+  const activeCard = cards.find((c) => c.id === activeSourceId) ?? null;
 
-  // A lista de destino esconde a conta de origem, então o valor salvo precisa acompanhar
-  const destinationAccounts = accounts.filter((a) => a.id !== paymentMethod);
-  const destinationId = destinationAccounts.some((a) => a.id === transferToId)
-    ? transferToId
-    : destinationAccounts[0]?.id ?? "";
+  const destinations = accounts.filter((a) => a.id !== activeSourceId);
+  const activeDestinationId = destinations.some((a) => a.id === destinationId)
+    ? destinationId
+    : destinations[0]?.id ?? null;
 
-  const handleTypeChange = (newType: TransactionType) => {
-    setType(newType);
-    setCategoryId("");
-    setLinkedGoalId("");
-    // Receita e transferência não usam cartão: volta para a primeira conta
-    if (newType !== "expense" && isCreditCard) setPaymentMethod(accounts[0]?.id ?? "");
+  const categories = useMemo(() => {
+    const usage = options?.suggestions.categoryUsage ?? {};
+    return (options?.categories ?? [])
+      .filter((c) => c.kind === type)
+      .sort((a, b) => (usage[b.id] ?? 0) - (usage[a.id] ?? 0));
+  }, [options, type]);
+
+  const category = categories.find((c) => c.id === categoryId) ?? null;
+  const shortcuts = suggestions.frequent.filter((s) => s.type === type);
+  const isOtherDate = date !== today && date !== yesterday;
+
+  const handleTypeChange = (next: TransactionType) => {
+    setType(next);
+    setCategoryId(null);
+    setGoalId("");
+    setInstallments(1);
+    setErrors({});
   };
 
-  const handleDateChange = (newDate: string) => {
-    setDate(newDate);
-    const today = getLocalTodayDateString();
-    setStatus(newDate > today ? "pending" : "paid");
+  const handleDateChange = (next: string) => {
+    if (!next) return;
+    setDate(next);
+    setIsPaid(next <= today);
+  };
+
+  const handleShortcut = (shortcut: EntrySuggestion) => {
+    setDescription(shortcut.description);
+    setCategoryId(shortcut.categoryId);
+    if (shortcut.sourceId) setSourceId(shortcut.sourceId);
+    setErrors((current) => ({ ...current, description: undefined }));
+  };
+
+  const openDatePicker = () => {
+    try {
+      dateInputRef.current?.showPicker();
+    } catch {
+      dateInputRef.current?.focus();
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!description.trim()) {
-      toast.error("Informe a descrição do lançamento");
-      return;
-    }
+    if (!options) return;
 
-    const amountCents = parseMoneyToCents(amount);
-    if (amountCents === null || amountCents <= 0) {
-      toast.error("Informe um valor válido maior que zero");
+    // Quem escolheu a categoria não precisa escrever a descrição
+    const finalDescription =
+      description.trim() || category?.name || (type === "transfer" ? "Transferência" : "");
+    const nextErrors = {
+      amount: cents > 0 ? undefined : "Digite o valor",
+      description: finalDescription ? undefined : "Escolha uma categoria ou escreva o que foi",
+      source: !activeSourceId
+        ? "Cadastre uma conta primeiro, na tela Contas"
+        : type === "transfer" && !activeDestinationId
+          ? "Você precisa de duas contas para transferir"
+          : undefined,
+    };
+    setErrors(nextErrors);
+    if (nextErrors.amount) {
+      document.getElementById("quick-amount")?.focus();
       return;
     }
+    if (nextErrors.description) {
+      document.getElementById("quick-description")?.focus();
+      return;
+    }
+    if (nextErrors.source) return;
 
     try {
-      setIsSubmitting(true);
-
-      if (type === "expense" && isCreditCard) {
-        // Compra no Cartão de Crédito (à vista ou parcelada)
+      setIsSaving(true);
+      if (activeCard) {
         await createInstallmentPurchaseAction({
-          creditCardId: paymentMethod,
-          description: description.trim(),
-          totalAmountCents: amountCents,
+          creditCardId: activeCard.id,
+          description: finalDescription,
+          totalAmountCents: cents,
           installmentsCount: installments,
           purchaseDate: date,
-          categoryId: categoryId || null,
-          linkedGoalId: linkedGoalId || null,
+          categoryId,
+          linkedGoalId: goalId || null,
         });
-
-        toast.success(
-          installments > 1
-            ? `Compra parcelada em ${installments}x registrada no cartão!`
-            : "Despesa lançada na fatura do cartão!"
-        );
       } else {
-        // Transação direta em Conta (Receita, Despesa à vista ou Transferência)
-        const isBankAccount = accounts.some((a) => a.id === paymentMethod);
-        const bankAccountId = isBankAccount ? paymentMethod : null;
-
         await createTransactionAction({
           type,
-          amountCents,
-          description: description.trim(),
+          amountCents: cents,
+          description: finalDescription,
           date,
-          categoryId: type === "transfer" ? null : categoryId || null,
-          bankAccountId,
-          transferToAccountId: type === "transfer" ? destinationId : null,
-          linkedGoalId: type === "expense" && linkedGoalId ? linkedGoalId : null,
-          status,
+          categoryId: type === "transfer" ? null : categoryId,
+          bankAccountId: activeSourceId,
+          transferToAccountId: type === "transfer" ? activeDestinationId : null,
+          linkedGoalId: type === "expense" ? goalId || null : null,
+          status: type === "transfer" || isPaid ? "paid" : "pending",
           isForecast: false,
         });
-
-        toast.success(
-          type === "income"
-            ? (status === "pending" ? "Receita prevista lançada!" : "Receita lançada com sucesso!")
-            : type === "transfer"
-              ? "Transferência realizada!"
-              : linkedGoalId
-                ? "Despesa registrada e descontada da Meta!"
-                : status === "pending"
-                  ? "Conta a pagar registrada como pendente!"
-                  : "Despesa registrada!"
-        );
       }
-
-      // Limpa os campos
-      setDescription("");
-      setAmount("");
-      setInstallments(1);
-      setCategoryId("");
-      setLinkedGoalId("");
-      if (onSuccess) onSuccess();
+      toast.success(`${finalDescription}, ${formatCurrency(cents)}: anotado`);
       onClose();
+      onSuccess?.();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Erro ao registrar lançamento";
-      toast.error(msg);
-    } finally {
-      setIsSubmitting(false);
+      toast.error(getErrorMessage(err, "Não foi possível salvar. Tente de novo."));
+      setIsSaving(false);
     }
   };
 
-  const filteredCategories = categories.filter((c) =>
-    type === "income" ? c.kind === "income" : c.kind === "expense"
-  );
-
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
-      title="Novo Lançamento"
-      description="Registre uma movimentação financeira rápida no Neon."
+      title="Novo lançamento"
+      footer={
+        <Button type="submit" form="quick-transaction" size="lg" className="w-full" isLoading={isSaving}>
+          {SAVE_LABEL[type]}
+          {cents > 0 && <span className="tabular -ml-1.5">de {formatCurrency(cents)}</span>}
+        </Button>
+      }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Seletor de Tipo */}
-        <div className="grid grid-cols-3 gap-2 p-1 bg-background rounded-full border border-border">
-          <button
-            type="button"
-            onClick={() => handleTypeChange("expense")}
-            className={`py-1.5 text-xs font-semibold rounded-full transition-all ${type === "expense"
-                ? "bg-expense/15 text-expense border border-expense/30 shadow-2xs"
-                : "text-muted hover:text-foreground"
-              }`}
-          >
-            Despesa
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTypeChange("income")}
-            className={`py-1.5 text-xs font-semibold rounded-full transition-all ${type === "income"
-                ? "bg-income/15 text-income border border-income/30 shadow-2xs"
-                : "text-muted hover:text-foreground"
-              }`}
-          >
-            Receita
-          </button>
-          <button
-            type="button"
-            onClick={() => handleTypeChange("transfer")}
-            className={`py-1.5 text-xs font-semibold rounded-full transition-all ${type === "transfer"
-                ? "bg-powder/30 text-navy dark:text-powder border border-powder/50 shadow-2xs"
-                : "text-muted hover:text-foreground"
-              }`}
-          >
-            Transferência
-          </button>
-        </div>
+      <form id="quick-transaction" onSubmit={handleSubmit} noValidate className="space-y-5">
+        <Segmented label="Tipo de lançamento" options={TYPE_OPTIONS} value={type} onChange={handleTypeChange} />
 
-        {/* Valor */}
-        <Input
+        <MoneyInput
+          id="quick-amount"
           label="Valor"
-          placeholder="0,00"
-          inputMode="decimal"
-          value={amount}
-          onChange={(e) => setAmount(e.target.value)}
-          leftAddon={<span className="font-bold text-foreground">R$</span>}
+          size="lg"
+          cents={cents}
+          onChange={(next) => {
+            setCents(next);
+            setErrors((current) => ({ ...current, amount: undefined }));
+          }}
+          error={errors.amount}
           autoFocus
-          required
         />
 
-        {/* Descrição */}
+        {shortcuts.length > 0 && (
+          <fieldset className="space-y-2 min-w-0">
+            <legend className="text-sm font-medium">O de sempre</legend>
+            <ChipRow label="Lançamentos frequentes">
+              {shortcuts.map((s) => (
+                <Chip key={s.description} selected={description === s.description} onClick={() => handleShortcut(s)}>
+                  {s.description}
+                </Chip>
+              ))}
+            </ChipRow>
+          </fieldset>
+        )}
+
+        {type !== "transfer" && (
+          <fieldset className="space-y-2 min-w-0">
+            <legend className="text-sm font-medium">Categoria</legend>
+            {options ? (
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                {categories.map((c) => {
+                  const isSelected = c.id === categoryId;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        setCategoryId(isSelected ? null : c.id);
+                        setErrors((current) => ({ ...current, description: undefined }));
+                      }}
+                      className={`min-w-0 h-16 px-1 flex flex-col items-center justify-center gap-1.5 rounded-xl border text-xs transition-colors active:scale-[0.98] ${
+                        isSelected
+                          ? "bg-accent text-accent-foreground border-accent font-semibold"
+                          : "bg-background border-border hover:border-ring"
+                      }`}
+                    >
+                      <CategoryIcon icon={c.icon} color={isSelected ? undefined : c.color} className="w-5 h-5" />
+                      <span className="w-full truncate text-center">{c.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2" role="status" aria-label="Carregando categorias">
+                {Array.from({ length: 6 }, (_, i) => (
+                  <span key={i} className="h-16 rounded-xl bg-background animate-pulse" />
+                ))}
+              </div>
+            )}
+          </fieldset>
+        )}
+
         <Input
+          id="quick-description"
           label="Descrição"
-          placeholder="Ex: Mercado, Uber, Salário, Parcelamento Smartphone..."
+          placeholder={category?.name ?? (type === "transfer" ? "Transferência" : "Ex.: padaria")}
           value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          required
+          onChange={(e) => {
+            setDescription(e.target.value);
+            setErrors((current) => ({ ...current, description: undefined }));
+          }}
+          error={errors.description}
+          autoComplete="off"
         />
 
-        {/* Data e Categoria lado a lado */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <Input
-            label="Data"
-            type="date"
-            value={date}
-            onChange={(e) => handleDateChange(e.target.value)}
-            required
-          />
+        <fieldset className="space-y-2 min-w-0">
+          <legend className="text-sm font-medium">Quando</legend>
+          <div className="flex gap-2">
+            <Chip selected={date === today} onClick={() => handleDateChange(today)}>
+              Hoje
+            </Chip>
+            <Chip selected={date === yesterday} onClick={() => handleDateChange(yesterday)}>
+              Ontem
+            </Chip>
+            <span className="relative">
+              <Chip selected={isOtherDate} onClick={openDatePicker}>
+                <CalendarDays className="w-4 h-4" />
+                {isOtherDate ? formatDate(date, { day: "numeric", month: "short", year: undefined }) : "Outro dia"}
+              </Chip>
+              <input
+                ref={dateInputRef}
+                type="date"
+                value={date}
+                onChange={(e) => handleDateChange(e.target.value)}
+                tabIndex={-1}
+                aria-label="Escolher outro dia"
+                className="absolute inset-0 opacity-0 pointer-events-none"
+              />
+            </span>
+          </div>
+        </fieldset>
 
-          {type !== "transfer" && (
-            <div className="space-y-1.5 text-left">
-              <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-                Categoria
-              </label>
-              <select
-                value={categoryId}
-                onChange={(e) => setCategoryId(e.target.value)}
-                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 shadow-xs"
-              >
-                <option value="">Selecione...</option>
-                {filteredCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name} {c.systemKey === "wedding" ? "💍 (Fundo Casamento)" : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-        </div>
+        <fieldset className="space-y-2 min-w-0">
+          <legend className="text-sm font-medium">
+            {type === "expense" ? "Pago com" : type === "income" ? "Entrou em" : "Saiu de"}
+          </legend>
+          <ChipRow label="Conta ou cartão">
+            {accounts.map((a) => (
+              <Chip key={a.id} selected={a.id === activeSourceId} onClick={() => setSourceId(a.id)}>
+                <Landmark className="w-4 h-4" style={a.id === activeSourceId ? undefined : { color: a.color }} />
+                {a.name}
+              </Chip>
+            ))}
+            {cards.map((c) => (
+              <Chip key={c.id} selected={c.id === activeSourceId} onClick={() => setSourceId(c.id)}>
+                <CreditCard className="w-4 h-4" style={c.id === activeSourceId ? undefined : { color: c.color }} />
+                {c.name}
+              </Chip>
+            ))}
+          </ChipRow>
+          {errors.source && <p className="text-sm text-expense">{errors.source}</p>}
+        </fieldset>
 
-        {/* Situação: Liquidado vs Pendente (Não aplicável a transferências) */}
-        {type !== "transfer" && !isCreditCard && (
-          <div className="space-y-1.5 text-left">
-            <div className="flex items-center justify-between">
-              <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-                Situação
-              </label>
-              <span className="text-[11px] text-muted">
-                {status === "pending" ? "Entra em A Pagar / Pendentes" : "Debita do saldo imediatamente"}
+        {type === "transfer" && destinations.length > 0 && (
+          <fieldset className="space-y-2 min-w-0">
+            <legend className="text-sm font-medium">Foi para</legend>
+            <ChipRow label="Conta de destino">
+              {destinations.map((a) => (
+                <Chip key={a.id} selected={a.id === activeDestinationId} onClick={() => setDestinationId(a.id)}>
+                  <Landmark className="w-4 h-4" style={a.id === activeDestinationId ? undefined : { color: a.color }} />
+                  {a.name}
+                </Chip>
+              ))}
+            </ChipRow>
+          </fieldset>
+        )}
+
+        {activeCard && (
+          <div className="flex items-center justify-between gap-3">
+            <span className="min-w-0">
+              <span className="block text-sm font-medium">Parcelas</span>
+              <span className="block text-sm text-muted tabular" aria-live="polite">
+                {installments === 1
+                  ? "À vista"
+                  : cents > 0
+                    ? `${installments}x de ${formatCurrency(Math.floor(cents / installments))}`
+                    : `${installments}x`}
               </span>
-            </div>
-            <div className="grid grid-cols-2 gap-2 p-1 bg-surface border border-border rounded-xl">
+            </span>
+            <span className="flex items-center gap-1 rounded-xl border border-border bg-background">
               <button
                 type="button"
-                onClick={() => setStatus("paid")}
-                className={`py-1.5 px-2 text-xs font-semibold rounded-lg transition-all ${
-                  status === "paid"
-                    ? "bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 shadow-2xs font-bold"
-                    : "text-muted hover:text-foreground"
-                }`}
+                aria-label="Menos parcelas"
+                disabled={installments <= 1}
+                onClick={() => setInstallments((n) => n - 1)}
+                className="w-11 h-11 flex items-center justify-center rounded-xl disabled:opacity-40"
               >
-                ✓ {type === "income" ? "Recebido (Liquidado)" : "Pago (Liquidado)"}
+                <Minus className="w-4 h-4" />
               </button>
+              <span className="w-7 text-center text-sm font-semibold tabular">{installments}</span>
               <button
                 type="button"
-                onClick={() => setStatus("pending")}
-                className={`py-1.5 px-2 text-xs font-semibold rounded-lg transition-all ${
-                  status === "pending"
-                    ? "bg-amber-500/20 text-amber-600 dark:text-amber-400 border border-amber-500/30 shadow-2xs font-bold"
-                    : "text-muted hover:text-foreground"
-                }`}
+                aria-label="Mais parcelas"
+                disabled={installments >= MAX_INSTALLMENTS}
+                onClick={() => setInstallments((n) => n + 1)}
+                className="w-11 h-11 flex items-center justify-center rounded-xl disabled:opacity-40"
               >
-                ⏳ {type === "income" ? "A Receber (Pendente)" : "A Pagar (Pendente)"}
+                <Plus className="w-4 h-4" />
               </button>
-            </div>
+            </span>
           </div>
         )}
 
-        {/* Conta ou Cartão */}
-        <div className="space-y-1.5 text-left">
-          <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-            {type === "transfer" ? "Conta de Origem" : "Forma de Pagamento"}
-          </label>
-          <select
-            value={paymentMethod}
-            onChange={(e) => {
-              setPaymentMethod(e.target.value);
-              setInstallments(1);
-            }}
-            className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 shadow-xs"
-          >
-            <optgroup label="Contas Bancárias">
-              {accounts.length > 0 ? (
-                accounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name}
-                  </option>
-                ))
-              ) : (
-                <option value="">Nenhuma conta cadastrada</option>
-              )}
-            </optgroup>
-            {type === "expense" && creditCards.length > 0 && (
-              <optgroup label="Cartões de Crédito">
-                {creditCards.map((card) => (
-                  <option key={card.id} value={card.id}>
-                    💳 {card.name} (Fecha dia {card.closingDay})
-                  </option>
-                ))}
-              </optgroup>
-            )}
-          </select>
-        </div>
-
-        {/* Se for Cartão de Crédito: Opção de Parcelamento */}
-        {type === "expense" && isCreditCard && (
-          <div className="space-y-1.5 text-left">
-            <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-              Parcelamento
-            </label>
-            <select
-              value={installments}
-              onChange={(e) => setInstallments(parseInt(e.target.value, 10))}
-              className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 shadow-xs"
-            >
-              <option value={1}>À vista (1x)</option>
-              {Array.from({ length: 23 }, (_, i) => i + 2).map((num) => {
-                const total = parseMoneyToCents(amount) ?? 0;
-                return (
-                  <option key={num} value={num}>
-                    {num}x {total > 0 ? `de ${formatCurrency(Math.floor(total / num))}` : ""}
-                  </option>
-                );
-              })}
-            </select>
-          </div>
+        {type !== "transfer" && !activeCard && (
+          <Switch
+            label={type === "income" ? "Já recebi" : "Já paguei"}
+            description={isPaid ? "Muda o saldo da conta agora" : "Fica no calendário como pendente"}
+            checked={isPaid}
+            onChange={setIsPaid}
+          />
         )}
 
-        {/* Conta de Destino se for Transferência */}
-        {type === "transfer" && (
-          <div className="space-y-1.5 text-left">
-            <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-              Conta de Destino
-            </label>
-            <select
-              value={destinationId}
-              onChange={(e) => setTransferToId(e.target.value)}
-              className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 shadow-xs"
-              required
+        {type === "expense" && !!options?.goals.length && (
+          <details className="group">
+            <summary className="min-h-11 flex items-center gap-2 text-sm text-muted cursor-pointer list-none">
+              <Target className="w-4 h-4" />
+              Usar dinheiro guardado em uma meta
+            </summary>
+            <Select
+              id="quick-goal"
+              label="Meta"
+              value={goalId}
+              onChange={(e) => setGoalId(e.target.value)}
+              helperText={goalId ? "O valor também sai do que está guardado nessa meta." : undefined}
             >
-              {destinationAccounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-
-        {/* Pagar utilizando saldo de uma Meta (Opcional - Amortização) */}
-        {type === "expense" && goals.length > 0 && (
-          <div className="space-y-1.5 text-left p-3 rounded-xl bg-surface/60 border border-border">
-            <div className="flex items-center justify-between">
-              <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-                Pagar com reserva de uma Meta?
-              </label>
-              <span className="text-[10px] text-muted">Opcional</span>
-            </div>
-            <select
-              value={linkedGoalId}
-              onChange={(e) => setLinkedGoalId(e.target.value)}
-              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 shadow-xs"
-            >
-              <option value="">Não (Despesa comum do mês)</option>
-              {goals.map((g) => (
+              <option value="">Nenhuma</option>
+              {options.goals.map((g) => (
                 <option key={g.id} value={g.id}>
-                  🎯 {g.name} (Saldo reservado: {formatCurrency(g.savedCents)})
+                  {g.name} ({formatCurrency(g.savedCents)} guardados)
                 </option>
               ))}
-            </select>
-            {linkedGoalId && (
-              <p className="text-[11px] text-muted pt-1">
-                💡 O valor pago será abatido da meta selecionada, liberando a reserva correspondente.
-              </p>
-            )}
-          </div>
+            </Select>
+          </details>
         )}
-
-        {/* Botões de Ação */}
-        <div className="flex items-center justify-end gap-2 pt-3">
-          <Button type="button" variant="ghost" onClick={onClose} disabled={isSubmitting}>
-            Cancelar
-          </Button>
-          <Button type="submit" variant="primary" isLoading={isSubmitting}>
-            Salvar Lançamento
-          </Button>
-        </div>
       </form>
     </Modal>
   );

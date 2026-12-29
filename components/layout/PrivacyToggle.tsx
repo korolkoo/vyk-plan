@@ -1,38 +1,18 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { Eye, EyeOff } from "lucide-react";
+import { useIsClient } from "@/store/useIsClient";
 import { usePrivacyStore } from "@/store/usePrivacyStore";
+import { IconToggle } from "./IconToggle";
 
-export function PrivacyToggle({ className = "" }: { className?: string }) {
+export function PrivacyToggle() {
   const { isPrivate, togglePrivacy } = usePrivacyStore();
-  const [mounted, setMounted] = useState(false);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  if (!mounted) {
-    return (
-      <div
-        className={`w-9 h-9 rounded-full border border-border bg-surface/50 ${className}`.trim()}
-        aria-hidden="true"
-      />
-    );
-  }
-
+  const isHidden = useIsClient() && isPrivate;
+  const label = isHidden ? "Mostrar valores" : "Esconder valores";
   return (
-    <button
-      onClick={togglePrivacy}
-      className={`relative inline-flex items-center justify-center w-9 h-9 rounded-full border border-border bg-surface text-foreground hover:bg-background hover:border-powder transition-all duration-200 focus-visible:outline-2 focus-visible:outline-ring active:scale-95 ${className}`.trim()}
-      aria-label={isPrivate ? "Mostrar valores" : "Ocultar valores"}
-      title={isPrivate ? "Mostrar valores" : "Ocultar valores (Modo Privacidade)"}
-    >
-      {isPrivate ? (
-        <EyeOff className="w-4 h-4 text-accent-foreground dark:text-naples transition-transform" />
-      ) : (
-        <Eye className="w-4 h-4 text-muted transition-transform" />
-      )}
-    </button>
+    <IconToggle onClick={togglePrivacy} aria-label={label} title={label}>
+      {isHidden ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5 text-muted" />}
+    </IconToggle>
   );
 }

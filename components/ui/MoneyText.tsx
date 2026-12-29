@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React from "react";
 import { formatCurrency } from "@/utils/format";
+import { useIsClient } from "@/store/useIsClient";
 import { usePrivacyStore } from "@/store/usePrivacyStore";
 
 export interface MoneyTextProps extends React.HTMLAttributes<HTMLSpanElement> {
@@ -18,29 +19,14 @@ export function MoneyText({
   ...props
 }: MoneyTextProps) {
   const { isPrivate } = usePrivacyStore();
-  const [mounted, setMounted] = useState(false);
+  // A preferência fica no navegador, então o servidor sempre desenha o valor
+  const isClient = useIsClient();
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
-
-  const formatted = formatCurrency(cents);
-
-  // Antes de montar no cliente, exibe o valor formatado para evitar hydration mismatch
-  if (!mounted) {
-    return (
-      <span className={`tabular ${className}`.trim()} {...props}>
-        {prefix}
-        {formatted}
-      </span>
-    );
-  }
-
-  if (isPrivate) {
+  if (isClient && isPrivate) {
     return (
       <span
         className={`tabular select-none tracking-widest text-muted/70 font-mono ${className}`.trim()}
-        title="Valor ocultado (Modo Privacidade)"
+        title="Valor escondido"
         {...props}
       >
         {mask}
@@ -51,7 +37,7 @@ export function MoneyText({
   return (
     <span className={`tabular ${className}`.trim()} {...props}>
       {prefix}
-      {formatted}
+      {formatCurrency(cents)}
     </span>
   );
 }

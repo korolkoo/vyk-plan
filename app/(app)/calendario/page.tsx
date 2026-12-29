@@ -1,376 +1,312 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import toast from "react-hot-toast";
-import {
-  ChevronLeft,
-  ChevronRight,
-  ArrowDownLeft,
-  ArrowUpRight,
-  CreditCard as CardIcon,
-  Gem,
-  Calendar as CalendarIcon,
-  CheckCircle2,
-  Clock,
-  Sparkles,
-  Eye,
-  EyeOff,
-  Plus,
-} from "lucide-react";
-import { formatCurrency, formatDateShort } from "@/utils/format";
-import { getLocalTodayDateString, getLocalDateParts } from "@/utils/dates";
-import { useOnDataRefresh } from "@/store/useDataRefresh";
-import { Card, CardContent } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
+import { CalendarCheck, CreditCard, Eye, EyeOff, Plus } from "lucide-react";
+import { getCalendarEventsAction, type CalendarEvent } from "@/actions/calendario";
+import { getCategoriesAction } from "@/actions/categorias";
+import { toggleWeddingInstallmentPaidAction } from "@/actions/casamento";
+import { toggleTransactionStatusAction } from "@/actions/transacoes";
+import { MonthGrid } from "@/components/calendario/MonthGrid";
+import { ChooseAccountModal } from "@/components/financas/ChooseAccountModal";
+import { TransactionSheet } from "@/components/financas/TransactionSheet";
+import { EmptyState, ListSkeleton } from "@/components/ui/EmptyState";
+import { EntryList, EntryRow } from "@/components/ui/EntryRow";
+import { StatRow } from "@/components/ui/HeroPanel";
 import { MoneyText } from "@/components/ui/MoneyText";
-import {
-  getCalendarEventsAction,
-  type CalendarEvent,
-} from "@/actions/calendario";
-import { DayInteractiveModal } from "@/components/calendario/DayInteractiveModal";
+import { MonthNav } from "@/components/ui/MonthNav";
+import { PageHeader, Section } from "@/components/ui/PageHeader";
+import { Button } from "@/components/ui/Button";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
+import { usePrivacyStore } from "@/store/usePrivacyStore";
+import { useQuickAdd } from "@/store/useQuickAdd";
+import { buildMonthCells, getEventTotals, shiftMonth } from "@/utils/calendar";
+import { getLocalTodayDateString } from "@/utils/dates";
+import { getErrorMessage } from "@/utils/errors";
+import { getEntryTitle } from "@/utils/finance";
+import { formatDate, formatYearMonth } from "@/utils/format";
+import type { Category } from "@/types/types";
 
-const WEEKDAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
-const MONTH_NAMES = [
-  "Janeiro",
-  "Fevereiro",
-  "Março",
-  "Abril",
-  "Maio",
-  "Junho",
-  "Julho",
-  "Agosto",
-  "Setembro",
-  "Outubro",
-  "Novembro",
-  "Dezembro",
-];
+const SWIPE_DISTANCE = 60;
+const MAX_UPCOMING = 4;
+
+const isClosing = (event: CalendarEvent) => event.type === "card_closing";
+/** Compra no cartão é paga junto com a fatura, e a fatura é paga na tela do cartão */
+const canToggle = (event: CalendarEvent) =>
+  event.type === "wedding" || (event.type !== "card_due" && !isClosing(event) && !event.isCardPurchase);
+
+function getSubtitle(event: CalendarEvent, today: string): string {
+  if (isClosing(event)) return "Compras depois deste dia vão para a próxima fatura";
+  if (event.type === "card_due" && !event.amountCents) return "Sem compras nesta fatura";
+  if (event.isCardPurchase) return `Compra no ${event.cardName ?? "cartão"}, paga com a fatura`;
+
+  const isLate = event.status === "pending" && event.date < today;
+  const situation =
+    event.type === "income"
+      ? event.status === "paid" ? "Recebido" : isLate ? "Atrasado" : "A receber"
+      : event.status === "paid" ? "Pago" : isLate ? "Atrasado" : "Falta pagar";
+  const origin = event.type === "wedding" ? "Casamento" : event.isRecurring ? "Conta fixa" : null;
+  return origin ? `${situation} · ${origin}` : situation;
+}
 
 function CalendarioContent() {
-  const [currentYear, setCurrentYear] = useState<number>(() => getLocalDateParts().year);
-  const [currentMonth, setCurrentMonth] = useState<number>(() => getLocalDateParts().month - 1); // 0 = Janeiro
+  const router = useRouter();
+  const openQuickAdd = useQuickAdd((s) => s.open);
+  const { isPrivate } = usePrivacyStore();
+
+  const [today] = useState(() => getLocalTodayDateString());
+  const [month, setMonth] = useState(() => today.slice(0, 7));
+  const [selectedDate, setSelectedDate] = useState(today);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [todayIso, setTodayIso] = useState("");
-  const [hidePaid, setHidePaid] = useState<boolean>(true); // Por padrão oculta liquidados (Ponto 2)
-  const [selectedDayDate, setSelectedDayDate] = useState<string | null>(null);
+  const [loadedMonth, setLoadedMonth] = useState<string | null>(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [hidePaid, setHidePaid] = useState(true);
+  const [editing, setEditing] = useState<CalendarEvent | null>(null);
+  const [withoutAccount, setWithoutAccount] = useState<CalendarEvent | null>(null);
 
-  // Inicializa a data atual no cliente rigorosamente no fuso de Brasília
-  useEffect(() => {
-    setTodayIso(getLocalTodayDateString());
-  }, []);
-
+  // Trocar de mês rápido não pode deixar a resposta antiga cobrir a nova
+  const requestRef = useRef(0);
   const loadEvents = useCallback(async () => {
+    const request = ++requestRef.current;
+    const [year, monthNumber] = month.split("-").map(Number);
     try {
-      setIsLoading(true);
-      const data = await getCalendarEventsAction(currentYear, currentMonth + 1);
+      const data = await getCalendarEventsAction(year, monthNumber);
+      if (request !== requestRef.current) return;
       setEvents(data);
+      setLoadedMonth(month);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Erro ao carregar calendário";
-      toast.error(msg);
-    } finally {
-      setIsLoading(false);
+      if (request !== requestRef.current) return;
+      setEvents([]);
+      setLoadedMonth(month);
+      toast.error(getErrorMessage(err, "Não foi possível carregar o calendário"));
     }
-  }, [currentYear, currentMonth]);
+  }, [month]);
 
   useEffect(() => {
-    loadEvents();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- só altera o estado depois da resposta do servidor
+    void loadEvents();
   }, [loadEvents]);
-
   useOnDataRefresh(loadEvents);
 
-  // Navegação de mês
-  const handlePrevMonth = () => {
-    if (currentMonth === 0) {
-      setCurrentMonth(11);
-      setCurrentYear((y) => y - 1);
-    } else {
-      setCurrentMonth((m) => m - 1);
+  useEffect(() => {
+    getCategoriesAction().then(setCategories).catch(() => setCategories([]));
+  }, []);
+
+  const isLoading = loadedMonth !== month;
+
+  const goToMonth = (next: string) => {
+    setMonth(next);
+    setSelectedDate(next === today.slice(0, 7) ? today : `${next}-01`);
+  };
+
+  const touchStart = useRef<{ x: number; y: number } | null>(null);
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (!touchStart.current) return;
+    const dx = e.changedTouches[0].clientX - touchStart.current.x;
+    const dy = e.changedTouches[0].clientY - touchStart.current.y;
+    touchStart.current = null;
+    if (Math.abs(dx) < SWIPE_DISTANCE || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    goToMonth(shiftMonth(month, dx < 0 ? 1 : -1));
+  };
+
+  const [year, monthNumber] = month.split("-").map(Number);
+  const cells = useMemo(() => buildMonthCells(year, monthNumber), [year, monthNumber]);
+
+  const { visibleByDay, settledDays } = useMemo(() => {
+    const visibleByDay = new Map<string, CalendarEvent[]>();
+    const settledDays = new Set<string>();
+    if (isLoading) return { visibleByDay, settledDays };
+    for (const event of events) {
+      if (!isClosing(event) && event.status === "paid") {
+        settledDays.add(event.date);
+        if (hidePaid) continue;
+      }
+      visibleByDay.set(event.date, [...(visibleByDay.get(event.date) ?? []), event]);
+    }
+    return { visibleByDay, settledDays };
+  }, [events, hidePaid, isLoading]);
+
+  const monthTotals = getEventTotals(isLoading ? [] : events);
+  const dayEvents = visibleByDay.get(selectedDate) ?? [];
+  const dayTotals = getEventTotals(dayEvents);
+  const upcoming = events
+    .filter((e) => !isLoading && e.date > selectedDate && e.status === "pending" && !e.isCardPurchase && !!e.amountCents)
+    .slice(0, MAX_UPCOMING);
+
+  const setStatus = (id: string, status: CalendarEvent["status"]) =>
+    setEvents((current) => current.map((e) => (e.id === id ? { ...e, status } : e)));
+
+  // Marca na hora e volta atrás se o servidor recusar
+  const handleToggle = async (event: CalendarEvent) => {
+    const nextStatus = event.status === "paid" ? "pending" : "paid";
+    setStatus(event.id, nextStatus);
+    try {
+      if (event.type === "wedding") {
+        const res = await toggleWeddingInstallmentPaidAction(event.id, nextStatus === "paid");
+        if (!res.success) throw new Error(res.error);
+      } else {
+        const { needsAccount } = await toggleTransactionStatusAction(event.id);
+        if (needsAccount) {
+          setStatus(event.id, event.status);
+          setWithoutAccount(event);
+          return;
+        }
+      }
+      const doneText = event.type === "income" ? "recebido" : "pago";
+      toast.success(`${event.title}: ${nextStatus === "paid" ? doneText : "voltou a ficar pendente"}`);
+      await loadEvents();
+    } catch (err: unknown) {
+      setStatus(event.id, event.status);
+      toast.error(getErrorMessage(err, "Não foi possível atualizar. Tente de novo."));
     }
   };
 
-  const handleNextMonth = () => {
-    if (currentMonth === 11) {
-      setCurrentMonth(0);
-      setCurrentYear((y) => y + 1);
-    } else {
-      setCurrentMonth((m) => m + 1);
-    }
+  const handleOpen = (event: CalendarEvent) => {
+    if (event.type === "wedding") router.push("/casamento");
+    else if (event.type === "card_due" || isClosing(event)) router.push(`/cartoes/${event.cardId}`);
+    else setEditing(event);
   };
 
-  const handleGoToday = () => {
-    const { year, month } = getLocalDateParts();
-    setCurrentYear(year);
-    setCurrentMonth(month - 1);
-  };
+  const renderRow = (event: CalendarEvent, withDate = false) => (
+    <EntryRow
+      key={event.id}
+      title={getEntryTitle({ id: event.id, description: event.title })}
+      subtitle={
+        withDate
+          ? `${formatDate(event.date, { weekday: "short", day: "numeric", year: undefined, month: undefined })} · ${getSubtitle(event, today)}`
+          : getSubtitle(event, today)
+      }
+      amountCents={event.amountCents}
+      kind={event.type === "income" ? "income" : "expense"}
+      isPaid={event.status === "paid"}
+      onToggle={canToggle(event) ? () => handleToggle(event) : undefined}
+      icon={CreditCard}
+      onOpen={() => handleOpen(event)}
+    />
+  );
 
-  // Cálculo da grade do mês
-  const firstDayOfWeek = new Date(currentYear, currentMonth, 1).getDay();
-  const daysInCurrentMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
-  const daysInPrevMonth = new Date(currentYear, currentMonth, 0).getDate();
-
-  // Resumo do mês
-  const monthIncome = events
-    .filter((e) => e.type === "income" && e.amountCents)
-    .reduce((acc, e) => acc + (e.amountCents || 0), 0);
-
-  const monthExpense = events
-    .filter((e) => (e.type === "expense" || e.type === "wedding" || e.type === "card_due") && e.amountCents && !e.excludeFromTotal)
-    .reduce((acc, e) => acc + (e.amountCents || 0), 0);
-
-  // Constrói as células da grade
-  interface CalendarCell {
-    dayNumber: number;
-    isoDate: string;
-    isCurrentMonth: boolean;
-    events: CalendarEvent[];
-  }
-
-  const cells: CalendarCell[] = [];
-
-  // Dias do mês anterior
-  for (let i = firstDayOfWeek - 1; i >= 0; i--) {
-    const day = daysInPrevMonth - i;
-    const prevMonthNumber = currentMonth === 0 ? 12 : currentMonth;
-    const prevYear = currentMonth === 0 ? currentYear - 1 : currentYear;
-    const isoDate = `${prevYear}-${String(prevMonthNumber).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    cells.push({
-      dayNumber: day,
-      isoDate,
-      isCurrentMonth: false,
-      events: events.filter((e) => e.date === isoDate),
-    });
-  }
-
-  // Dias do mês atual
-  for (let day = 1; day <= daysInCurrentMonth; day++) {
-    const isoDate = `${currentYear}-${String(currentMonth + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    cells.push({
-      dayNumber: day,
-      isoDate,
-      isCurrentMonth: true,
-      events: events.filter((e) => e.date === isoDate),
-    });
-  }
-
-  // Dias do próximo mês para fechar a grade (múltiplo de 7)
-  const remainingCells = (7 - (cells.length % 7)) % 7;
-  for (let day = 1; day <= remainingCells; day++) {
-    const nextMonthNumber = currentMonth === 11 ? 1 : currentMonth + 2;
-    const nextYear = currentMonth === 11 ? currentYear + 1 : currentYear;
-    const isoDate = `${nextYear}-${String(nextMonthNumber).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-    cells.push({
-      dayNumber: day,
-      isoDate,
-      isCurrentMonth: false,
-      events: events.filter((e) => e.date === isoDate),
-    });
-  }
-
-  const selectedDayEventsList = selectedDayDate
-    ? events.filter((e) => e.date === selectedDayDate)
-    : [];
+  const selectedLabel = formatDate(selectedDate, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: undefined,
+  });
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Topo: Navegação do Calendário + Resumo Rápido + Filtro */}
-      <header className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            <h1 className="text-2xl sm:text-3xl font-bold font-display text-foreground">
-              {MONTH_NAMES[currentMonth]} {currentYear}
-            </h1>
-          </div>
+    <div className="space-y-4">
+      <PageHeader
+        title={formatYearMonth(month).replace(" de ", " ")}
+        actions={
+          <MonthNav
+            onPrev={() => goToMonth(shiftMonth(month, -1))}
+            onNext={() => goToMonth(shiftMonth(month, 1))}
+            onToday={month !== today.slice(0, 7) ? () => goToMonth(today.slice(0, 7)) : undefined}
+          />
+        }
+      />
 
-          <div className="flex items-center gap-1 ml-2 bg-surface border border-border rounded-xl p-1 shadow-2xs">
-            <button
-              onClick={handlePrevMonth}
-              className="p-1.5 rounded-lg text-muted hover:text-foreground hover:bg-background transition-colors"
-              aria-label="Mês anterior"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-            <button
-              onClick={handleGoToday}
-              className="px-2.5 py-1 text-xs font-semibold text-foreground hover:bg-background rounded-lg transition-colors"
-            >
-              Hoje
-            </button>
-            <button
-              onClick={handleNextMonth}
-              className="p-1.5 rounded-lg text-muted hover:text-foreground hover:bg-background transition-colors"
-              aria-label="Próximo mês"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+      <StatRow
+        items={[
+          { label: "Entra", value: <MoneyText cents={monthTotals.incomeCents} />, tone: "income" },
+          { label: "Sai", value: <MoneyText cents={monthTotals.expenseCents} /> },
+          { label: "Falta pagar", value: <MoneyText cents={monthTotals.pendingCents} />, tone: "expense" },
+        ]}
+        note={
+          events.some((e) => e.type === "wedding" && e.status === "pending" && e.date.startsWith(month))
+            ? "Falta pagar inclui o casamento, que sai da reserva."
+            : undefined
+        }
+      />
 
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Botão de Toggle: Ocultar Liquidados */}
+      <div className="grid grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_22rem] gap-5 lg:gap-8 items-start">
+        <div
+          onTouchStart={(e) => {
+            touchStart.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+          }}
+          onTouchEnd={handleTouchEnd}
+          className={`-mx-2 sm:mx-0 transition-opacity ${isLoading ? "opacity-60" : ""}`}
+        >
+          <MonthGrid
+            cells={cells}
+            eventsByDay={visibleByDay}
+            settledDays={settledDays}
+            today={today}
+            selectedDate={selectedDate}
+            isPrivate={isPrivate}
+            onSelect={setSelectedDate}
+          />
           <button
             type="button"
             onClick={() => setHidePaid((v) => !v)}
-            className={`px-3 py-2 rounded-xl border text-xs font-semibold transition-all flex items-center gap-1.5 shadow-2xs ${
-              hidePaid
-                ? "bg-navy/10 text-navy dark:bg-naples/20 dark:text-naples border-navy/20 dark:border-naples/30"
-                : "bg-surface border-border text-muted hover:text-foreground"
-            }`}
-            title="Alternar visibilidade de contas já liquidadas"
+            aria-pressed={!hidePaid}
+            className="mt-1 mx-2 sm:mx-0 inline-flex items-center gap-2 min-h-11 text-sm text-muted hover:text-foreground"
           >
-            {hidePaid ? (
-              <>
-                <EyeOff className="w-3.5 h-3.5" />
-                <span>Ocultando Liquidados</span>
-              </>
-            ) : (
-              <>
-                <Eye className="w-3.5 h-3.5" />
-                <span>Exibindo Todos</span>
-              </>
-            )}
+            {hidePaid ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+            {hidePaid ? "Mostrar o que já foi pago" : "Esconder o que já foi pago"}
           </button>
-
-          {/* Mini Resumo do Mês */}
-          <div className="flex flex-wrap items-center gap-4 text-xs font-medium bg-surface border border-border px-4 py-2 rounded-2xl shadow-2xs">
-            <div className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-income" />
-              <span className="text-muted">Receitas:</span>
-              <span className="font-semibold text-income tabular">
-                <MoneyText cents={monthIncome} />
-              </span>
-            </div>
-            <div className="w-px h-4 bg-border" />
-            <div className="flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-expense" />
-              <span className="text-muted">Despesas / Faturas:</span>
-              <span className="font-semibold text-expense tabular">
-                <MoneyText cents={monthExpense} />
-              </span>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      {/* Grade Mensal estilo Teams / Outlook */}
-      <Card className="overflow-hidden border-border/80 shadow-sm">
-        {/* Cabeçalho dos Dias da Semana */}
-        <div className="grid grid-cols-7 border-b border-border bg-background/50 text-center text-xs font-semibold uppercase tracking-wider text-muted py-2">
-          {WEEKDAYS.map((day, idx) => (
-            <div
-              key={day}
-              className={idx === 0 || idx === 6 ? "text-muted/60" : "text-foreground"}
-            >
-              <span className="hidden sm:inline">{day}</span>
-              <span className="sm:hidden text-[11px] font-bold">{day.charAt(0)}</span>
-            </div>
-          ))}
         </div>
 
-        {/* Células dos Dias */}
-        <div className="grid grid-cols-7 divide-x divide-y divide-border/60 bg-surface">
-          {cells.map((cell, idx) => {
-            const isToday = cell.isoDate === todayIso;
-
-            // Filtra os eventos da célula conforme a opção hidePaid
-            const displayedEvents = cell.events.filter((e) => {
-              if (!hidePaid) return true;
-              if (e.type === "card_closing") return true; // Melhor dia sempre é informativo
-              return e.status === "pending"; // Oculta liquidados por padrão!
-            });
-
-            return (
-              <div
-                key={`${cell.isoDate}-${idx}`}
-                onClick={() => setSelectedDayDate(cell.isoDate)}
-                className={`min-h-[96px] sm:min-h-32 p-1.5 sm:p-2 transition-all flex flex-col justify-between group cursor-pointer active:scale-[0.98] ${
-                  cell.isCurrentMonth
-                    ? "bg-surface hover:bg-background/80"
-                    : "bg-background/40 opacity-40 hover:opacity-70"
-                }`}
-              >
-                {/* Número do Dia */}
-                <div className="flex items-center justify-between mb-1">
-                  <span
-                    className={`inline-flex items-center justify-center text-xs font-bold rounded-lg px-1.5 py-0.5 transition-colors ${
-                      isToday
-                        ? "bg-navy text-aurora dark:bg-naples dark:text-navy font-extrabold shadow-xs"
-                        : cell.isCurrentMonth
-                        ? "text-foreground group-hover:text-foreground"
-                        : "text-muted"
-                    }`}
-                  >
-                    {cell.dayNumber}
-                  </span>
-
-                  {/* Botão de Adicionar ao passar o mouse (desktop) */}
-                  <span className="hidden sm:inline-block opacity-0 group-hover:opacity-100 p-0.5 text-muted hover:text-foreground transition-opacity">
-                    <Plus className="w-3 h-3" />
-                  </span>
-                </div>
-
-                {/* Eventos Detalhados (Mobile e Desktop com Badges e Valores) */}
-                <div className="space-y-1 flex-1 overflow-hidden">
-                  {displayedEvents.slice(0, 3).map((evt) => {
-                    const isClosing = evt.type === "card_closing";
-                    const isDue = evt.type === "card_due";
-                    const isWedding = evt.type === "wedding";
-                    const isIncome = evt.type === "income";
-
-                    return (
-                      <div
-                        key={evt.id}
-                        className={`text-[9px] sm:text-[11px] leading-tight px-1 sm:px-1.5 py-0.5 sm:py-1 rounded-md font-medium truncate flex items-center justify-between gap-1 shadow-2xs border ${
-                          isClosing
-                            ? "bg-powder/30 text-navy dark:text-powder border-powder/50 font-bold"
-                            : isDue
-                            ? "bg-warning/20 text-warning border-warning/40 font-bold"
-                            : isWedding
-                            ? "bg-accent/25 text-navy dark:text-naples border-accent/40"
-                            : isIncome
-                            ? "bg-income/10 text-income border-income/30"
-                            : "bg-expense/10 text-expense border-expense/30"
-                        }`}
-                        title={evt.title}
-                      >
-                        <span className="truncate flex items-center gap-1">
-                          {isClosing && <Sparkles className="w-2.5 h-2.5 shrink-0" />}
-                          {isDue && <CardIcon className="w-2.5 h-2.5 shrink-0" />}
-                          {isWedding && <Gem className="w-2.5 h-2.5 shrink-0" />}
-                          {isIncome && <ArrowDownLeft className="w-2.5 h-2.5 shrink-0" />}
-                          {!isClosing && !isDue && !isWedding && !isIncome && (
-                            <ArrowUpRight className="w-2.5 h-2.5 shrink-0" />
-                          )}
-                          <span className="truncate">{evt.title}</span>
-                        </span>
-
-                        {evt.amountCents !== undefined && (
-                          <span className="shrink-0 font-semibold tabular ml-0.5">
-                            {formatCurrency(evt.amountCents).replace("R$", "").trim()}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
-
-                  {displayedEvents.length > 3 && (
-                    <span className="text-[9px] sm:text-[10px] text-muted block text-center font-bold">
-                      +{displayedEvents.length - 3} mais
-                    </span>
-                  )}
-                </div>
+        <div className="space-y-5">
+          <Section
+            title={selectedLabel.charAt(0).toUpperCase() + selectedLabel.slice(1)}
+            action={
+              dayTotals.netCents !== 0 && (
+                <span
+                  className={`text-sm font-semibold tabular ${dayTotals.netCents > 0 ? "text-income" : "text-expense"}`}
+                >
+                  <MoneyText cents={Math.abs(dayTotals.netCents)} prefix={dayTotals.netCents > 0 ? "+" : ""} />
+                </span>
+              )
+            }
+          >
+            {isLoading ? (
+              <ListSkeleton rows={2} />
+            ) : dayEvents.length > 0 ? (
+              <EntryList>{dayEvents.map((e) => renderRow(e))}</EntryList>
+            ) : (
+              <div className="rounded-card border border-border bg-surface">
+                <EmptyState
+                  icon={CalendarCheck}
+                  title={settledDays.has(selectedDate) ? "Tudo pago neste dia" : "Nada marcado para este dia"}
+                />
               </div>
-            );
-          })}
-        </div>
-      </Card>
+            )}
+            <Button variant="secondary" className="w-full" onClick={() => openQuickAdd(selectedDate)}>
+              <Plus className="w-4 h-4" />
+              Adicionar neste dia
+            </Button>
+          </Section>
 
-      {/* Modal Interativo do Dia (Criar, Liquidar, Excluir) */}
-      {selectedDayDate && (
-        <DayInteractiveModal
-          isOpen={!!selectedDayDate}
-          onClose={() => setSelectedDayDate(null)}
-          date={selectedDayDate}
-          events={selectedDayEventsList}
+          {upcoming.length > 0 && (
+            <Section title="Depois, neste mês">
+              <EntryList>{upcoming.map((e) => renderRow(e, true))}</EntryList>
+            </Section>
+          )}
+        </div>
+      </div>
+
+      {editing && (
+        <TransactionSheet
+          transaction={{
+            id: editing.id,
+            description: editing.title,
+            amountCents: editing.amountCents ?? 0,
+            date: editing.date,
+            type: editing.type === "income" ? "income" : "expense",
+            categoryId: editing.categoryId ?? null,
+            isRecurring: !!editing.isRecurring,
+          }}
+          categories={categories}
+          onClose={() => setEditing(null)}
+          onSuccess={loadEvents}
+        />
+      )}
+
+      {withoutAccount && (
+        <ChooseAccountModal
+          transaction={{ id: withoutAccount.id, description: withoutAccount.title }}
+          onClose={() => setWithoutAccount(null)}
           onSuccess={loadEvents}
         />
       )}
@@ -380,13 +316,7 @@ function CalendarioContent() {
 
 export default function CalendarioPage() {
   return (
-    <React.Suspense
-      fallback={
-        <div className="py-24 text-center text-sm text-muted animate-pulse">
-          Carregando calendário...
-        </div>
-      }
-    >
+    <React.Suspense fallback={<ListSkeleton rows={6} />}>
       <CalendarioContent />
     </React.Suspense>
   );

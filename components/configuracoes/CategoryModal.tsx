@@ -2,10 +2,13 @@
 
 import React, { useState } from "react";
 import toast from "react-hot-toast";
-import { Modal } from "@/components/ui/Modal";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
 import { createCategoryAction } from "@/actions/categorias";
+import { ColorPicker } from "@/components/ui/ColorPicker";
+import { FormFooter } from "@/components/ui/FormFooter";
+import { Input } from "@/components/ui/Input";
+import { Modal } from "@/components/ui/Modal";
+import { Segmented } from "@/components/ui/Segmented";
+import { getErrorMessage } from "@/utils/errors";
 import type { CategoryKind } from "@/types/types";
 
 interface CategoryModalProps {
@@ -14,131 +17,70 @@ interface CategoryModalProps {
   onSuccess?: () => void;
 }
 
-const CATEGORY_COLORS = [
-  "#2F9E6F", // Verde
-  "#4FB38A", // Verde Claro
-  "#E8A33D", // Laranja
-  "#5B7593", // Azul Slate
-  "#6C8EBF", // Azul Suave
-  "#C76BA8", // Rosa / Púrpura
-  "#D9534F", // Vermelho
-  "#8A6FD1", // Roxo
-  "#FEDE6F", // Amarelo Naples
-  "#A3C5EB", // Azul Powder
+const COLORS = [
+  { name: "Verde", hex: "#2F9E6F" },
+  { name: "Verde claro", hex: "#4FB38A" },
+  { name: "Laranja", hex: "#E8A33D" },
+  { name: "Cinza", hex: "#5B7593" },
+  { name: "Azul", hex: "#6C8EBF" },
+  { name: "Rosa", hex: "#C76BA8" },
+  { name: "Vermelho", hex: "#D9534F" },
+  { name: "Roxo", hex: "#8A6FD1" },
+  { name: "Amarelo", hex: "#FEDE6F" },
+  { name: "Azul claro", hex: "#A3C5EB" },
 ];
 
-export function CategoryModal({
-  isOpen,
-  onClose,
-  onSuccess,
-}: CategoryModalProps) {
+export function CategoryModal({ isOpen, ...props }: CategoryModalProps) {
+  return isOpen ? <CategoryForm {...props} /> : null;
+}
+
+function CategoryForm({ onClose, onSuccess }: Omit<CategoryModalProps, "isOpen">) {
   const [name, setName] = useState("");
   const [kind, setKind] = useState<CategoryKind>("expense");
-  const [color, setColor] = useState(CATEGORY_COLORS[0]);
-  const [isLoading, setIsLoading] = useState(false);
+  const [color, setColor] = useState(COLORS[0].hex);
+  const [isSaving, setIsSaving] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      toast.error("Informe o nome da categoria");
-      return;
-    }
-
-    setIsLoading(true);
-
+    if (!name.trim()) return;
     try {
-      await createCategoryAction({
-        name,
-        kind,
-        color,
-      });
-
-      toast.success("Categoria criada com sucesso!");
-      setName("");
+      setIsSaving(true);
+      await createCategoryAction({ name: name.trim(), kind, color });
+      toast.success("Categoria criada");
       onSuccess?.();
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Erro ao criar categoria.";
-      toast.error(msg);
-    } finally {
-      setIsLoading(false);
+      toast.error(getErrorMessage(err, "Não foi possível criar. Tente de novo."));
+      setIsSaving(false);
     }
   };
 
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
-      title="Nova Categoria"
-      description="Crie uma categoria personalizada para organizar seus gastos ou receitas."
+      title="Nova categoria"
+      footer={<FormFooter form="category-form" label="Criar categoria" isLoading={isSaving} disabled={!name.trim()} />}
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Tipo: Despesa ou Receita */}
-        <div className="grid grid-cols-2 gap-2 p-1 bg-background rounded-full border border-border">
-          <button
-            type="button"
-            onClick={() => setKind("expense")}
-            className={`py-1.5 text-xs font-semibold rounded-full transition-all ${
-              kind === "expense"
-                ? "bg-expense/15 text-expense border border-expense/30 shadow-2xs"
-                : "text-muted hover:text-foreground"
-            }`}
-          >
-            Despesa
-          </button>
-          <button
-            type="button"
-            onClick={() => setKind("income")}
-            className={`py-1.5 text-xs font-semibold rounded-full transition-all ${
-              kind === "income"
-                ? "bg-income/15 text-income border border-income/30 shadow-2xs"
-                : "text-muted hover:text-foreground"
-            }`}
-          >
-            Receita
-          </button>
-        </div>
-
-        {/* Nome */}
+      <form id="category-form" onSubmit={handleSubmit} className="space-y-5">
+        <Segmented<CategoryKind>
+          label="Usada para"
+          options={[
+            { value: "expense", label: "Gastos" },
+            { value: "income", label: "Ganhos" },
+          ]}
+          value={kind}
+          onChange={setKind}
+        />
         <Input
-          label="Nome da Categoria"
-          placeholder="Ex: Cursos, Streaming, Pets, Farmácia..."
+          id="category-name"
+          label="Nome"
+          placeholder="Farmácia, pets, streaming"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          required
           autoFocus
         />
-
-        {/* Cores */}
-        <div className="space-y-1.5 text-left">
-          <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-            Cor da Tag
-          </label>
-          <div className="flex items-center gap-2 flex-wrap pt-1">
-            {CATEGORY_COLORS.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setColor(c)}
-                className={`w-7 h-7 rounded-full transition-transform border-2 ${
-                  color === c ? "scale-110 border-foreground shadow-xs" : "border-transparent hover:scale-105"
-                }`}
-                style={{ backgroundColor: c }}
-                aria-label={`Selecionar cor ${c}`}
-              />
-            ))}
-          </div>
-        </div>
-
-        {/* Ações */}
-        <div className="flex items-center justify-end gap-2 pt-4 border-t border-border/60">
-          <Button type="button" variant="ghost" onClick={onClose} disabled={isLoading}>
-            Cancelar
-          </Button>
-          <Button type="submit" variant="primary" isLoading={isLoading}>
-            Criar Categoria
-          </Button>
-        </div>
+        <ColorPicker label="Cor" options={COLORS} value={color} onChange={setColor} />
       </form>
     </Modal>
   );

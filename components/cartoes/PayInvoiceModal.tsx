@@ -1,12 +1,17 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import toast from "react-hot-toast";
-import { Modal } from "@/components/ui/Modal";
-import { Button } from "@/components/ui/Button";
-import { MoneyText } from "@/components/ui/MoneyText";
 import { getAccountsAction } from "@/actions/contas";
 import { payInvoiceAction } from "@/actions/faturas";
+import { AccountOption } from "@/components/financas/AccountOption";
+import { Button } from "@/components/ui/Button";
+import { ListSkeleton } from "@/components/ui/EmptyState";
+import { Modal } from "@/components/ui/Modal";
+import { MoneyText } from "@/components/ui/MoneyText";
+import { getLocalTodayDateString } from "@/utils/dates";
+import { getErrorMessage } from "@/utils/errors";
+import { formatDate, formatYearMonth } from "@/utils/format";
 import type { BankAccountWithBalance, CardInvoiceWithTotal } from "@/types/types";
 
 interface PayInvoiceModalProps {
@@ -18,107 +23,87 @@ interface PayInvoiceModalProps {
   defaultAccountId?: string | null;
 }
 
-export function PayInvoiceModal({
-  isOpen,
+export function PayInvoiceModal({ isOpen, invoice, ...props }: PayInvoiceModalProps) {
+  return isOpen && invoice ? <PayInvoiceForm invoice={invoice} {...props} /> : null;
+}
+
+function PayInvoiceForm({
   onClose,
   onSuccess,
   invoice,
   cardName,
   defaultAccountId,
-}: PayInvoiceModalProps) {
-  const [accounts, setAccounts] = useState<BankAccountWithBalance[]>([]);
-  const [selectedAccountId, setSelectedAccountId] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
+}: Omit<PayInvoiceModalProps, "isOpen" | "invoice"> & { invoice: CardInvoiceWithTotal }) {
+  const [accounts, setAccounts] = useState<BankAccountWithBalance[] | null>(null);
+  const [accountId, setAccountId] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      getAccountsAction().then((accs) => {
-        setAccounts(accs);
-        if (defaultAccountId && accs.some((a) => a.id === defaultAccountId)) {
-          setSelectedAccountId(defaultAccountId);
-        } else if (accs.length > 0) {
-          setSelectedAccountId(accs[0].id);
-        }
-      });
-    }
-  }, [isOpen, defaultAccountId]);
+    getAccountsAction()
+      .then((list) => {
+        setAccounts(list);
+        setAccountId((list.find((a) => a.id === defaultAccountId) ?? list[0])?.id ?? null);
+      })
+      .catch((err: unknown) => toast.error(getErrorMessage(err, "Não foi possível buscar as contas")));
+  }, [defaultAccountId]);
 
-  if (!invoice) return null;
+  const account = accounts?.find((a) => a.id === accountId);
+  const isShort = !!account && account.currentBalanceCents < invoice.outstandingCents;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!selectedAccountId) {
-      toast.error("Selecione uma conta bancária para débito");
-      return;
-    }
-
+  const handlePay = async () => {
+    if (!accountId) return;
     try {
-      setIsSubmitting(true);
-      await payInvoiceAction(invoice.id, selectedAccountId);
-      toast.success("Fatura paga com sucesso!");
+      setIsSaving(true);
+      await payInvoiceAction(invoice.id, accountId);
+      toast.success("Fatura paga");
       onSuccess();
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Erro ao pagar fatura";
-      toast.error(msg);
-    } finally {
-      setIsSubmitting(false);
+      toast.error(getErrorMessage(err, "Não foi possível registrar o pagamento. Tente de novo."));
+      setIsSaving(false);
     }
   };
 
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
-      title="Pagar Fatura"
-      description={`Quitação da fatura de ${invoice.referenceMonth} do cartão ${cardName}.`}
+      title="Pagar fatura"
+      description={`${cardName}, ${formatYearMonth(invoice.referenceMonth).toLowerCase()}`}
+      maxWidth="sm"
+      footer={
+        <Button size="lg" className="w-full" onClick={handlePay} isLoading={isSaving} disabled={!accountId}>
+          Marcar como paga
+        </Button>
+      }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Resumo do Valor */}
-        <div className="p-4 rounded-xl bg-surface border border-border text-center space-y-1">
-          <span className="text-xs font-semibold text-muted">Total a Pagar</span>
-          <p className="text-2xl font-black text-foreground tabular">
+      <div className="space-y-5">
+        <div>
+          <p className="text-3xl font-semibold tabular">
             <MoneyText cents={invoice.outstandingCents} />
           </p>
-          <p className="text-xs text-muted">
-            Vencimento em {invoice.dueDate}
-          </p>
+          <p className="text-sm text-muted mt-1">{invoice.dueDate < getLocalTodayDateString() ? "Venceu" : "Vence"} em {formatDate(invoice.dueDate)}</p>
         </div>
 
-        {/* Seleção da Conta Bancária */}
-        <div className="space-y-1.5 text-left">
-          <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-            Debitar da Conta
-          </label>
-          <select
-            value={selectedAccountId}
-            onChange={(e) => setSelectedAccountId(e.target.value)}
-            className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 shadow-xs"
-            required
-          >
-            {accounts.length === 0 ? (
-              <option value="">Nenhuma conta disponível</option>
-            ) : (
-              accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name} (Saldo: R$ {(acc.currentBalanceCents / 100).toFixed(2)})
-                </option>
-              ))
-            )}
-          </select>
+        <div className="space-y-2">
+          <p className="text-sm font-medium">De qual conta saiu?</p>
+          {!accounts ? (
+            <ListSkeleton rows={2} />
+          ) : accounts.length === 0 ? (
+            <p className="text-sm text-muted">Cadastre uma conta primeiro, na tela Contas.</p>
+          ) : (
+            accounts.map((item) => (
+              <AccountOption
+                key={item.id}
+                account={item}
+                selected={item.id === accountId}
+                onClick={() => setAccountId(item.id)}
+              />
+            ))
+          )}
+          {isShort && <p className="text-sm text-warning">O saldo desta conta vai ficar negativo.</p>}
         </div>
-
-        {/* Botões */}
-        <div className="flex items-center justify-end gap-2 pt-3">
-          <Button type="button" variant="ghost" onClick={onClose} disabled={isSubmitting}>
-            Cancelar
-          </Button>
-          <Button type="submit" variant="primary" isLoading={isSubmitting}>
-            Confirmar Pagamento
-          </Button>
-        </div>
-      </form>
+      </div>
     </Modal>
   );
 }

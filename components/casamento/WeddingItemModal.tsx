@@ -1,19 +1,25 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState } from "react";
 import toast from "react-hot-toast";
-import { getLocalTodayDateString } from "@/utils/dates";
-import { Modal } from "@/components/ui/Modal";
-import { ConfirmModal } from "@/components/ui/ConfirmModal";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
 import {
   createWeddingItemAction,
-  updateWeddingItemAction,
   deleteWeddingItemAction,
+  updateWeddingItemAction,
   type WeddingItemWithInstallments,
 } from "@/actions/casamento";
-import { Gem, Trash2 } from "lucide-react";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { FormFooter } from "@/components/ui/FormFooter";
+import { Input } from "@/components/ui/Input";
+import { Modal } from "@/components/ui/Modal";
+import { MoneyInput } from "@/components/ui/MoneyInput";
+import { Segmented } from "@/components/ui/Segmented";
+import { Select } from "@/components/ui/Select";
+import { getLocalTodayDateString } from "@/utils/dates";
+import { getErrorMessage } from "@/utils/errors";
+import { formatCurrency } from "@/utils/format";
+
+type ItemStatus = WeddingItemWithInstallments["status"];
 
 interface WeddingItemModalProps {
   isOpen: boolean;
@@ -22,336 +28,166 @@ interface WeddingItemModalProps {
   onSuccess?: () => void;
 }
 
-export function WeddingItemModal({
-  isOpen,
-  onClose,
-  itemToEdit,
-  onSuccess,
-}: WeddingItemModalProps) {
-  const isEditing = !!itemToEdit;
+const INSTALLMENT_OPTIONS = Array.from({ length: 24 }, (_, i) => i + 1);
 
-  const [name, setName] = useState("");
-  const [supplier, setSupplier] = useState("");
-  const [contact, setContact] = useState("");
-  const [totalAmountInput, setTotalAmountInput] = useState("");
-  const [status, setStatus] = useState<"quoting" | "closed" | "paid">("closed");
+export function WeddingItemModal({ isOpen, ...props }: WeddingItemModalProps) {
+  return isOpen ? <WeddingItemForm {...props} /> : null;
+}
+
+function WeddingItemForm({ onClose, itemToEdit, onSuccess }: Omit<WeddingItemModalProps, "isOpen">) {
+  const [name, setName] = useState(itemToEdit?.name ?? "");
+  const [supplier, setSupplier] = useState(itemToEdit?.supplier ?? "");
+  const [contact, setContact] = useState(itemToEdit?.contact ?? "");
+  const [totalCents, setTotalCents] = useState(itemToEdit?.totalCents ?? 0);
+  const [status, setStatus] = useState<ItemStatus>(itemToEdit?.status ?? "closed");
   const [installmentsCount, setInstallmentsCount] = useState(1);
-  const [firstDueDate, setFirstDueDate] = useState("");
-  const [notes, setNotes] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
+  const [firstDueDate, setFirstDueDate] = useState(() => getLocalTodayDateString());
+  const [notes, setNotes] = useState(itemToEdit?.notes ?? "");
+  const [isSaving, setIsSaving] = useState(false);
+  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
 
-  useEffect(() => {
-    if (itemToEdit) {
-      setName(itemToEdit.name);
-      setSupplier(itemToEdit.supplier || "");
-      setContact(itemToEdit.contact || "");
-      setTotalAmountInput(
-        (itemToEdit.totalCents / 100).toFixed(2).replace(".", ",")
-      );
-      setStatus(itemToEdit.status);
-      setNotes(itemToEdit.notes || "");
-      setInstallmentsCount(itemToEdit.installments?.length || 1);
-      setFirstDueDate("");
-    } else {
-      setName("");
-      setSupplier("");
-      setContact("");
-      setTotalAmountInput("");
-      setStatus("closed");
-      setInstallmentsCount(1);
-      setFirstDueDate(getLocalTodayDateString());
-      setNotes("");
-    }
-  }, [itemToEdit, isOpen]);
-
-  const parseCurrencyInput = (value: string): number => {
-    const cleaned = value.replace(/\D/g, "");
-    return parseInt(cleaned, 10) || 0;
-  };
-
-  const handleCurrencyChange = (value: string) => {
-    const numeric = value.replace(/\D/g, "");
-    if (!numeric) {
-      setTotalAmountInput("");
-      return;
-    }
-    const cents = parseInt(numeric, 10);
-    setTotalAmountInput((cents / 100).toFixed(2).replace(".", ","));
-  };
+  const asksInstallments = !itemToEdit && status !== "paid";
+  const canSave = name.trim() !== "" && totalCents > 0 && (!asksInstallments || !!firstDueDate);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!name.trim()) {
-      toast.error("Informe o nome do item/serviço");
-      return;
-    }
-
-    const totalCents = parseCurrencyInput(totalAmountInput);
-    if (totalCents <= 0) {
-      toast.error("Informe o valor total");
-      return;
-    }
-
-    setIsLoading(true);
-
+    if (!canSave) return;
     try {
-      if (isEditing && itemToEdit) {
-        const res = await updateWeddingItemAction(itemToEdit.id, {
-          name: name.trim(),
-          supplier: supplier.trim() || null,
-          contact: contact.trim() || null,
-          totalCents,
-          status,
-          notes: notes.trim() || null,
-        });
-
-        if (!res.success) {
-          toast.error(res.error || "Erro ao atualizar item");
-          setIsLoading(false);
-          return;
-        }
-
-        toast.success("Item atualizado!");
-      } else {
-        const res = await createWeddingItemAction({
-          name: name.trim(),
-          supplier: supplier.trim() || null,
-          contact: contact.trim() || null,
-          totalCents,
-          status,
-          notes: notes.trim() || null,
-          installmentsCount: installmentsCount > 1 ? installmentsCount : 1,
-          firstDueDate: firstDueDate || getLocalTodayDateString(),
-        });
-
-        if (!res.success) {
-          toast.error(res.error || "Erro ao criar item");
-          setIsLoading(false);
-          return;
-        }
-
-        toast.success("Item do casamento adicionado!");
-      }
-
+      setIsSaving(true);
+      const data = {
+        name: name.trim(),
+        supplier: supplier.trim() || null,
+        contact: contact.trim() || null,
+        totalCents,
+        status,
+        notes: notes.trim() || null,
+      };
+      const res = itemToEdit
+        ? await updateWeddingItemAction(itemToEdit.id, data)
+        : await createWeddingItemAction({ ...data, installmentsCount, firstDueDate });
+      if (!res.success) throw new Error(res.error);
+      toast.success(itemToEdit ? "Alteração salva" : "Fornecedor adicionado");
       onSuccess?.();
       onClose();
-    } catch {
-      toast.error("Erro ao salvar item");
-    } finally {
-      setIsLoading(false);
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, "Não foi possível salvar. Tente de novo."));
+      setIsSaving(false);
     }
   };
 
-  const [isConfirmDeleteOpen, setIsConfirmDeleteOpen] = useState(false);
-
-  const handleConfirmDelete = async () => {
+  const handleDelete = async () => {
     if (!itemToEdit) return;
-
-    setIsDeleting(true);
     try {
       const res = await deleteWeddingItemAction(itemToEdit.id);
-      if (res.success) {
-        toast.success("Item excluído com sucesso");
-        setIsConfirmDeleteOpen(false);
-        onSuccess?.();
-        onClose();
-      } else {
-        toast.error(res.error || "Erro ao excluir");
-      }
-    } catch {
-      toast.error("Erro ao excluir item");
-    } finally {
-      setIsDeleting(false);
+      if (!res.success) throw new Error(res.error);
+      toast.success("Fornecedor excluído");
+      onSuccess?.();
+      onClose();
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, "Não foi possível excluir. Tente de novo."));
     }
   };
 
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
-      title={isEditing ? "Editar Contrato / Item" : "Novo Contrato ou Serviço"}
-      description="Gerencie os custos e fornecedores do grande dia."
-      maxWidth="md"
+      title={itemToEdit ? "Editar fornecedor" : "Novo fornecedor"}
+      footer={
+        <FormFooter
+          form="wedding-item-form"
+          label={itemToEdit ? "Salvar" : "Adicionar"}
+          isLoading={isSaving}
+          disabled={!canSave}
+          onDelete={itemToEdit ? () => setIsConfirmingDelete(true) : undefined}
+        />
+      }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div>
-          <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1.5">
-            Nome do Serviço ou Item
-          </label>
-          <Input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Ex.: Espaço & Buffet, Fotógrafo, Banda, Decoração"
-            required
-            autoFocus
+      <form id="wedding-item-form" onSubmit={handleSubmit} className="space-y-5">
+        <Input
+          id="wedding-item-name"
+          label="O que é"
+          placeholder="Buffet, fotógrafo, decoração"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          autoFocus={!itemToEdit}
+        />
+        <MoneyInput id="wedding-item-total" label="Valor total" cents={totalCents} onChange={setTotalCents} />
+
+        <div className="space-y-1.5">
+          <p className="text-sm font-medium">Situação</p>
+          <Segmented<ItemStatus>
+            label="Situação"
+            options={[
+              { value: "quoting", label: "Orçando" },
+              { value: "closed", label: "Fechado" },
+              { value: "paid", label: "Pago" },
+            ]}
+            value={status}
+            onChange={setStatus}
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1.5">
-              Fornecedor / Empresa
-            </label>
-            <Input
-              value={supplier}
-              onChange={(e) => setSupplier(e.target.value)}
-              placeholder="Ex.: Buffet Imperial"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1.5">
-              Contato (WhatsApp/Tel)
-            </label>
-            <Input
-              value={contact}
-              onChange={(e) => setContact(e.target.value)}
-              placeholder="Ex.: (11) 98765-4321"
-            />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1.5">
-              Valor Total (R$)
-            </label>
-            <div className="relative">
-              <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted">
-                R$
-              </span>
-              <Input
-                type="text"
-                value={totalAmountInput}
-                onChange={(e) => handleCurrencyChange(e.target.value)}
-                placeholder="0,00"
-                inputMode="decimal"
-                className="pl-9 font-semibold tabular"
-                required
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1.5">
-              Status do Contrato
-            </label>
-            <select
-              value={status}
-              onChange={(e) => setStatus(e.target.value as any)}
-              className="w-full h-10 px-3 rounded-xl bg-surface border border-border text-foreground text-sm focus:outline-hidden focus:ring-2 focus:ring-ring"
+        {asksInstallments && (
+          <>
+            <Select
+              id="wedding-item-installments"
+              label="Pagamento"
+              value={installmentsCount}
+              onChange={(e) => setInstallmentsCount(Number(e.target.value))}
+              helperText={
+                installmentsCount > 1 && totalCents > 0
+                  ? `${installmentsCount} parcelas de cerca de ${formatCurrency(
+                      Math.round(totalCents / installmentsCount)
+                    )}`
+                  : undefined
+              }
             >
-              <option value="quoting">Orçando (Em negociação)</option>
-              <option value="closed">Fechado (Contratado)</option>
-              <option value="paid">Quitado (100% Pago)</option>
-            </select>
-          </div>
-        </div>
-
-        {/* Parcelamento para novo item fechado */}
-        {!isEditing && status !== "paid" && (
-          <div className="p-3.5 rounded-xl bg-surface border border-border space-y-3">
-            <span className="text-xs font-semibold text-foreground block">
-              Condições de Pagamento / Parcelamento
-            </span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] text-muted mb-1">
-                  Parcelar em
-                </label>
-                <select
-                  value={installmentsCount}
-                  onChange={(e) => setInstallmentsCount(Number(e.target.value))}
-                  className="w-full h-9 px-3 rounded-lg bg-background border border-border text-foreground text-xs"
-                >
-                  <option value={1}>1x (À vista / Parcela única)</option>
-                  {[2, 3, 4, 5, 6, 8, 10, 12, 18, 24].map((num) => (
-                    <option key={num} value={num}>
-                      {num}x parcelas mensais
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-[11px] text-muted mb-1">
-                  1º Vencimento
-                </label>
-                <Input
-                  type="date"
-                  value={firstDueDate}
-                  onChange={(e) => setFirstDueDate(e.target.value)}
-                  className="h-9 text-xs"
-                />
-              </div>
-            </div>
-          </div>
+              {INSTALLMENT_OPTIONS.map((n) => (
+                <option key={n} value={n}>
+                  {n === 1 ? "De uma vez" : `Em ${n} parcelas mensais`}
+                </option>
+              ))}
+            </Select>
+            <Input
+              id="wedding-item-first-due"
+              label={installmentsCount > 1 ? "Primeira parcela vence em" : "Vence em"}
+              type="date"
+              value={firstDueDate}
+              onChange={(e) => setFirstDueDate(e.target.value)}
+            />
+          </>
         )}
 
-        <div>
-          <label className="block text-xs font-semibold text-muted uppercase tracking-wider mb-1.5">
-            Observações / Detalhes
-          </label>
-          <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Ex.: Inclui decoração floral, bar de caipirinhas, etc."
-            rows={2}
-            className="w-full p-3 rounded-xl bg-surface border border-border text-foreground text-sm focus:outline-hidden focus:ring-2 focus:ring-ring resize-none"
-          />
-        </div>
-
-        <div className="flex items-center justify-between pt-4 border-t border-border mt-6">
-          {isEditing ? (
-            <button
-              type="button"
-              onClick={() => setIsConfirmDeleteOpen(true)}
-              disabled={isDeleting || isLoading}
-              className="flex items-center gap-1.5 text-xs text-rose-500 hover:text-rose-600 disabled:opacity-50"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Excluir
-            </button>
-          ) : (
-            <div />
-          )}
-
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onClose}
-              disabled={isLoading || isDeleting}
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              isLoading={isLoading}
-              disabled={isDeleting}
-            >
-              {isEditing ? "Salvar Alterações" : "Adicionar Item"}
-            </Button>
-          </div>
-        </div>
+        <Input
+          id="wedding-item-supplier"
+          label="Empresa ou pessoa (opcional)"
+          value={supplier}
+          onChange={(e) => setSupplier(e.target.value)}
+        />
+        <Input
+          id="wedding-item-contact"
+          label="Contato (opcional)"
+          placeholder="Telefone, WhatsApp ou e-mail"
+          value={contact}
+          onChange={(e) => setContact(e.target.value)}
+        />
+        <Input
+          id="wedding-item-notes"
+          label="Observação (opcional)"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+        />
       </form>
 
-      {/* Modal In-App de Confirmação de Exclusão */}
-      {isConfirmDeleteOpen && itemToEdit && (
-        <ConfirmModal
-          isOpen={isConfirmDeleteOpen}
-          onClose={() => setIsConfirmDeleteOpen(false)}
-          onConfirm={handleConfirmDelete}
-          title="Excluir Item do Casamento"
-          description={`Tem certeza que deseja excluir o item "${itemToEdit.name}" e todas as suas parcelas associadas? Esta ação não pode ser desfeita.`}
-          confirmText="Excluir Item"
-          cancelText="Cancelar"
-          variant="danger"
-        />
-      )}
+      <ConfirmModal
+        isOpen={isConfirmingDelete}
+        onClose={() => setIsConfirmingDelete(false)}
+        onConfirm={handleDelete}
+        title="Excluir fornecedor?"
+        description={`"${itemToEdit?.name}" e as parcelas dele são apagados para vocês dois. Não dá para desfazer.`}
+        confirmText="Excluir"
+      />
     </Modal>
   );
 }

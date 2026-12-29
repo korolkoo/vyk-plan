@@ -36,6 +36,13 @@ export function isInvoicePayment(tx: Pick<FinanceTransaction, "id">): boolean {
   return tx.id.startsWith(INVOICE_PAYMENT_PREFIX);
 }
 
+/** Nome para mostrar nas listas. O pagamento é gravado como "Pagamento Fatura Visa (2026-12)". */
+export function getEntryTitle(tx: Pick<FinanceTransaction, "id" | "description">): string {
+  return isInvoicePayment(tx)
+    ? tx.description.replace(/^Pagamento Fatura (.+) \(\d{4}-\d{2}\)$/, "Fatura $1")
+    : tx.description;
+}
+
 /** O terceiro caso cobre compras cujo cartão foi excluído depois. */
 export function isCardPurchase(
   tx: Pick<
@@ -163,4 +170,28 @@ export function getWeddingShareCents(
   const total = own + Math.max(0, partnerSavingsCents);
   if (reserveCents <= 0 || total === 0) return 0;
   return Math.round((reserveCents * own) / total);
+}
+
+/** Soma o saldo atual de uma lista de contas. */
+export function sumBalances(accounts: { currentBalanceCents: number }[]): number {
+  return accounts.reduce((sum, account) => sum + account.currentBalanceCents, 0);
+}
+
+/**
+ * Mês (YYYY-MM-01) em que o casamento termina de ser pago, no ritmo dos últimos 3 meses de aportes.
+ * null quando já está tudo garantido ou não houve aporte no período.
+ */
+export function estimatePayoffMonth(
+  remainingCents: number,
+  entries: { amountCents: number; date: string }[],
+  today: string
+): string | null {
+  if (remainingCents <= 0) return null;
+  const [year, month] = today.split("-").map(Number);
+  const toKey = (offset: number) => new Date(Date.UTC(year, month - 1 + offset, 1)).toISOString().slice(0, 10);
+  const start = toKey(-2);
+  const recentCents = sumCents(entries.filter((e) => e.date >= start && e.date <= today));
+  if (recentCents <= 0) return null;
+  const months = Math.ceil(remainingCents / (recentCents / 3));
+  return months <= 600 ? toKey(months) : null;
 }

@@ -76,7 +76,7 @@ export async function createCategoryAction(data: {
 export async function deleteCategoryAction(id: string) {
   const user = await requireUser();
 
-  const deleted = await db
+  await db
     .delete(categories)
     .where(
       and(

@@ -186,7 +186,7 @@ export async function getSpendingAnalyticsAction(
   for (const tx of expenseTxs) {
     const cat = tx.categoryId ? categoryMap.get(tx.categoryId) : undefined;
     const catId = cat?.id || "uncategorized";
-    const catName = cat?.name || "Outros / Sem Categoria";
+    const catName = cat?.name || "Sem categoria";
     const catIcon = cat?.icon || "HelpCircle";
     const catColor = cat?.color || "#94A3B8";
 

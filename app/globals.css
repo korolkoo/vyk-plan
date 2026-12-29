@@ -8,24 +8,20 @@
    ============================================================ */
 @theme {
   --color-aurora: #f6f9fe;
-  --color-navy: #173b64;
+  --color-navy: #183b65;
   --color-navy-deep: #0b1a2e;
   --color-powder: #a3c5eb;
   --color-naples: #fede6f;
-  --color-alice: #fffaa4;
+  --color-alice: #fffba4;
 
   /* Estados financeiros */
-  --color-income: #2f9e6f;
-  --color-expense: #d9534f;
   --color-forecast: #8a9bb0;
-  --color-warning: #b7791f;
-  --color-danger: var(--color-expense);
 
   /* Tipografia: Inter na UI, League Spartan só em logo/H1 */
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-league-spartan), var(--font-inter), sans-serif;
 
-  --radius-card: 1.25rem;
+  --radius-card: 0.875rem;
 }
 
 /* ============================================================
@@ -43,7 +39,14 @@
   --border: color-mix(in oklab, var(--color-powder) 55%, transparent);
   --accent: var(--color-naples);
   --accent-foreground: var(--color-navy);
-  --ring: var(--color-powder);
+  --ring: #4d7fb8;
+  /* Tons mais escuros no tema claro e mais claros no escuro, para o texto ficar legível */
+  --income: #1f7a54;
+  --expense: #c2413b;
+  --warning: #8a5a0f;
+  /* Gráficos: entrada e saída, distinguíveis também por quem não vê bem verde e vermelho */
+  --chart-in: #2f6fb3;
+  --chart-out: #c78a12;
 }
 
 .dark {
@@ -57,6 +60,11 @@
   --accent: var(--color-naples);
   --accent-foreground: var(--color-navy);
   --ring: var(--color-naples);
+  --income: #74d3a5;
+  --expense: #f2918b;
+  --warning: #f3c66b;
+  --chart-in: #5b97d6;
+  --chart-out: #b98a24;
 }
 
 @theme inline {
@@ -70,6 +78,10 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-ring: var(--ring);
+  --color-income: var(--income);
+  --color-expense: var(--expense);
+  --color-danger: var(--expense);
+  --color-warning: var(--warning);
 }
 
 /* ============================================================
@@ -98,8 +110,58 @@
     @apply outline-2 outline-offset-2 outline-ring;
   }
 
+  /* Abaixo de 16px o iPhone dá zoom sozinho ao tocar em um campo */
+  @media (max-width: 640px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
   /* Valores monetários alinhados */
   .tabular {
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* Listas que rolam para o lado sem mostrar a barra */
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* ============================================================
+   4. ANIMAÇÕES
+   ============================================================ */
+@keyframes sheet-in {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+@keyframes check-pop {
+  0% {
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.15);
+  }
+}
+.animate-sheet-in {
+  animation: sheet-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.animate-check-pop {
+  animation: check-pop 0.25s ease-out;
 }

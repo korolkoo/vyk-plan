@@ -14,8 +14,9 @@ import {
 import { requireUser } from "@/lib/session";
 import { SQL, and, desc, eq, isNull, like } from "drizzle-orm";
 import { getLocalTodayDateString } from "@/utils/dates";
-import { isCardPurchase } from "@/utils/finance";
+import { isCardPurchase, isInvoicePayment } from "@/utils/finance";
 import { joinExemptMonths, parseExemptMonths } from "@/utils/recurrences";
+import { buildEntrySuggestions, type EntrySuggestions } from "@/utils/suggestions";
 import type {
   Transaction,
   TransactionSource,
@@ -363,4 +364,25 @@ export async function deleteTransactionAction(id: string) {
   revalidatePath("/");
 
   return { success: true };
+}
+
+/** Atalhos do lançamento rápido: o que a pessoa mais lança, só com os dados dela. */
+export async function getEntrySuggestionsAction(): Promise<EntrySuggestions> {
+  const user = await requireUser();
+  const recent = await db
+    .select({
+      id: transactions.id,
+      type: transactions.type,
+      description: transactions.description,
+      categoryId: transactions.categoryId,
+      bankAccountId: transactions.bankAccountId,
+      creditCardId: transactions.creditCardId,
+      installmentTotal: transactions.installmentTotal,
+    })
+    .from(transactions)
+    .where(and(eq(transactions.userId, user.id), isNull(transactions.recurrenceId)))
+    .orderBy(desc(transactions.createdAt))
+    .limit(200);
+
+  return buildEntrySuggestions(recent.filter((entry) => !isInvoicePayment(entry)));
 }

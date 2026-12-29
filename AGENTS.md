@@ -3,7 +3,7 @@
 > **LEIA ANTES DE QUALQUER AÇÃO.** Este arquivo é a fonte da verdade do projeto.
 > Atualize a seção **Status Atual** e o **Changelog** ao final de cada etapa concluída.
 
-Última atualização: 2026-12-28 — Correção dos valores que não fechavam com o banco, testes de cálculo e atualização de segurança.
+Última atualização: 2026-12-28 — Nova interface em todo o site, com foco no celular, e histórico detalhado de movimentações.
 
 
 ---
@@ -102,6 +102,7 @@ vyk-plan/
 │   │   ├── layout.tsx
 │   │   ├── page.tsx                # Dashboard pessoal
 │   │   ├── financas/               # lançamentos do mês
+│   │   │   ├── historico/          # todas as movimentações, com filtros
 │   │   │   └── recorrencias/
 │   │   ├── contas/
 │   │   ├── cartoes/[id]/           # faturas do cartão
@@ -116,7 +117,7 @@ vyk-plan/
 │   └── globals.css                 # tokens @theme
 ├── actions/                        # Server Actions por domínio
 ├── components/
-│   ├── ui/                         # Button, Card, Input, Modal, ProgressBar...
+│   ├── ui/                         # PageHeader, HeroPanel, EntryRow, Modal, FormFooter...
 │   ├── layout/                     # Sidebar, BottomNav, Fab, Logo
 │   ├── financas/
 │   ├── cartoes/
@@ -267,7 +268,25 @@ Decisões de regra (2026-10-22 e 2026-10-24):
 
 - [x] Correção de valores e segurança (2026-12-28, branch `fix/valores-e-seguranca`): ver Changelog.
   Testado com `npm test` e com as Server Actions em um Postgres temporário. Conferido também no navegador (celular) com uma cópia local dos dados, sem gravar no banco.
-- [ ] Nova UI/UX com foco no celular, logo nova e cores da marca (em outra branch, após aprovação da proposta).
+- [x] Nova UI/UX em todas as telas, com foco no celular, logo nova e cores da marca (2026-12-28, branch `feat/nova-ui-calendario`).
+  Conferida no navegador com dados inventados: celular (375 e 360 px), computador, claro, escuro, valores escondidos e os dois usuários.
+- [x] Histórico detalhado em `/financas/historico`, com transferências entre contas e extrato por conta.
+
+### Interface (direção escolhida pelo usuário em 2026-12-28)
+- Evolução do app atual: cartões, azul da marca, barra inferior com "+" no centro. Cantos discretos (`rounded-xl`, `rounded-card`).
+  Sem cortes diagonais, sem formas muito redondas e sem cara de modelo pronto.
+- **Primeiro o celular**: toque de no mínimo 44 px, sem rolagem lateral em 360 px, formulários em folha (`Modal`) com botão fixo no rodapé.
+- **Textos**: frases curtas e comuns, sem termos técnicos, sem palavras em maiúsculas e sem emoji. Erro: "Não foi possível… Tente de novo.".
+- **Peças de `components/ui/`**: `PageHeader` + `Section`, `HeroPanel` (um por tela) + `StatRow` (`note` explica o que entra na conta),
+  `EntryList` + `EntryRow`, `Segmented`, `Chip`, `MoneyInput`, `Select`, `Switch`, `ColorPicker`, `FormFooter`, `FundEntrySheet`, `EmptyState` + `ListSkeleton`.
+- Todo valor na tela usa `MoneyText`, para o "esconder valores" funcionar. Menus: `components/layout/navigation.ts`.
+- Páginas que leem a data de hoje ficam dentro de `<Suspense>` (exigência do Cache Components).
+- **"Falta pagar"** difere por tela e isso está escrito nela: o Início soma as faturas dos cartões; o Calendário soma as parcelas do casamento.
+
+### Histórico (`utils/history.ts`, `actions/historico.ts`)
+- Transferência é uma linha só ("De X para Y"). Com uma conta escolhida, vira entrada ou saída e cada dia mostra o saldo, para comparar com o app do banco.
+- Compra no cartão não aparece no extrato da conta: o que sai da conta é o pagamento da fatura.
+- Vai até hoje; o filtro "Pendentes" inclui o que ainda vai vencer.
 
 ### Regras de cálculo (fonte única: `utils/finance.ts`)
 - **Banco** (saldo, "Despesas pagas"): a compra no cartão só conta quando a fatura é paga.
@@ -293,6 +312,13 @@ Decisões de regra (2026-10-22 e 2026-10-24):
 ---
 
 ## 10. Changelog
+
+- **2026-12-28** — Nova interface e histórico detalhado:
+  - **Todas as telas e formulários** refeitos com as mesmas peças, logo nova e cores da marca. Calendário com totais do mês, toque no dia e gesto para trocar de mês.
+  - **Lançamento rápido**: gasto, ganho ou transferência, com atalhos dos lançamentos frequentes.
+  - **Histórico** (`/financas/historico`): busca, filtros, detalhe de cada movimentação e extrato por conta com saldo por dia. Também abre pela tela Contas.
+  - **Casamento**: a previsão usava "data do casamento menos 2 meses"; agora usa a média guardada nos últimos 3 meses.
+  - **Removidos** por falta de uso: `DayInteractiveModal`, `Badge` e `Card`. Nenhuma mudança no banco de dados.
 
 - **2026-12-28** — Valores que não fechavam com o banco e segurança:
   - **Digitação**: `12.50` virava R$ 1.250,00. Ponto e vírgula agora funcionam em todos os formulários.

@@ -1,370 +1,205 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
-import { getLocalCurrentMonthString } from "@/utils/dates";
+import React, { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/Card";
-import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
-import { Modal } from "@/components/ui/Modal";
-import { MoneyText } from "@/components/ui/MoneyText";
-import { RecurrenceModal } from "@/components/financas/RecurrenceModal";
+import { Pause, Play, Plus, Repeat } from "lucide-react";
+import { getCategoriesAction } from "@/actions/categorias";
 import {
+  deleteRecurrenceAction,
   getRecurrencesAction,
   toggleRecurrenceActiveAction,
-  deleteRecurrenceAction,
-  generateForecastsAction,
 } from "@/actions/recorrencias";
-import { getCategoriesAction } from "@/actions/categorias";
+import { RecurrenceModal } from "@/components/financas/RecurrenceModal";
+import { Button } from "@/components/ui/Button";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { EmptyState, ListSkeleton } from "@/components/ui/EmptyState";
+import { EntryList } from "@/components/ui/EntryRow";
+import { StatRow } from "@/components/ui/HeroPanel";
+import { MoneyText } from "@/components/ui/MoneyText";
+import { PageHeader, Section } from "@/components/ui/PageHeader";
+import { getLocalCurrentMonthString } from "@/utils/dates";
+import { getErrorMessage } from "@/utils/errors";
+import { getAverageMonthlyCents, type RecurrenceRule } from "@/utils/recurrences";
 import type { Category, Recurrence } from "@/types/types";
-import {
-  ArrowDownLeft,
-  ArrowUpRight,
-  ArrowLeft,
-  CalendarClock,
-  Plus,
-  Sparkles,
-  Trash2,
-  Power,
-  Edit3,
-  Bus,
-} from "lucide-react";
 
+const toRule = (rule: Recurrence): RecurrenceRule => ({
+  ...rule,
+  calculationMode: rule.calculationMode ?? "fixed",
+  dailyRateCents: rule.dailyRateCents ?? null,
+  applicableDays: rule.applicableDays ?? null,
+  exemptMonths: rule.exemptMonths ?? null,
+  billingShift: rule.billingShift ?? 0,
+});
 
-export default function RecorrenciasPage() {
-  const [recurrences, setRecurrences] = useState<Recurrence[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [editingRecurrence, setEditingRecurrence] = useState<Recurrence | null>(null);
-  const [isGenerating, setIsGenerating] = useState(false);
-  const [deletingRecurrence, setDeletingRecurrence] = useState<Recurrence | null>(null);
-  const [isDeleting, setIsDeleting] = useState(false);
+function describeRule(rule: Recurrence, categories: Category[]): string {
+  const day = rule.dayOfMonth === 0 ? "5º dia útil" : `Dia ${rule.dayOfMonth}`;
+  return [
+    rule.calculationMode === "per_day" ? `${day}, por dia de aula` : day,
+    categories.find((c) => c.id === rule.categoryId)?.name,
+    !rule.active && "pausada",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
-
+function RecurrencesContent() {
+  const [data, setData] = useState<{ rules: Recurrence[]; categories: Category[] } | null>(null);
+  const [modal, setModal] = useState<{ rule: Recurrence | null } | null>(null);
+  const [toDelete, setToDelete] = useState<Recurrence | null>(null);
 
   const loadData = useCallback(async () => {
     try {
-      setIsLoading(true);
-      const [recs, cats] = await Promise.all([
-        getRecurrencesAction(),
-        getCategoriesAction(),
-      ]);
-      setRecurrences(recs);
-      setCategories(cats);
+      const [rules, categories] = await Promise.all([getRecurrencesAction(), getCategoriesAction()]);
+      setData({ rules, categories });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Erro ao carregar dados";
-      toast.error(msg);
-    } finally {
-      setIsLoading(false);
+      setData((current) => current ?? { rules: [], categories: [] });
+      toast.error(getErrorMessage(err, "Não foi possível carregar as contas fixas"));
     }
   }, []);
 
   useEffect(() => {
-    loadData();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- só altera o estado depois da resposta do servidor
+    void loadData();
   }, [loadData]);
 
-  // Alterna ativa / pausada
-  const handleToggleActive = async (id: string, currentActive: boolean) => {
+  const handleToggleActive = async (rule: Recurrence) => {
     try {
-      await toggleRecurrenceActiveAction(id, !currentActive);
-      toast.success(!currentActive ? "Recorrência ativada!" : "Recorrência pausada!");
+      await toggleRecurrenceActiveAction(rule.id, !rule.active);
+      toast.success(rule.active ? `${rule.description} pausada` : `${rule.description} voltou a valer`);
       await loadData();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Erro ao atualizar";
-      toast.error(msg);
+      toast.error(getErrorMessage(err, "Não foi possível atualizar. Tente de novo."));
     }
   };
 
-  // Excluir recorrência confirmada via modal
-  const handleConfirmDelete = async () => {
-    if (!deletingRecurrence) return;
+  const handleDelete = async () => {
+    if (!toDelete) return;
     try {
-      setIsDeleting(true);
-      await deleteRecurrenceAction(deletingRecurrence.id);
-      toast.success("Recorrência removida com sucesso!");
-      setDeletingRecurrence(null);
+      await deleteRecurrenceAction(toDelete.id);
+      toast.success("Conta fixa excluída");
       await loadData();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Erro ao excluir recorrência";
-      toast.error(msg);
-    } finally {
-      setIsDeleting(false);
+      toast.error(getErrorMessage(err, "Não foi possível excluir. Tente de novo."));
     }
   };
 
+  const rules = data?.rules ?? [];
+  // Média do ano: o transporte muda de valor a cada mês e some nas férias
+  const [month] = useState(() => getLocalCurrentMonthString());
+  const averageOf = (type: Recurrence["type"]) =>
+    rules.filter((r) => r.active && r.type === type).reduce((sum, r) => sum + getAverageMonthlyCents(toRule(r), month), 0);
 
-  // Gerar lançamentos previstos para o mês atual
-  const handleGenerateThisMonth = async () => {
-    const currentMonth = getLocalCurrentMonthString();
-    try {
-      setIsGenerating(true);
-      const res = await generateForecastsAction(currentMonth);
-      if (res.count > 0) {
-        toast.success(`${res.count} previsões geradas para o mês corrente!`);
-      } else {
-        toast("Todas as recorrências ativas já possuem lançamentos gerados neste mês.", {
-          icon: "ℹ️",
-        });
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Erro ao gerar previsões";
-      toast.error(msg);
-    } finally {
-      setIsGenerating(false);
-    }
-  };
-
-  const getCategory = (id: string | null) => categories.find((c) => c.id === id);
+  const renderGroup = (title: string, items: Recurrence[]) =>
+    items.length > 0 && (
+      <Section title={title}>
+        <EntryList>
+          {items.map((rule) => (
+            <li key={rule.id} className="flex items-center">
+              <button
+                type="button"
+                onClick={() => setModal({ rule })}
+                className={`flex-1 min-w-0 min-h-17 flex items-center gap-3 pl-4 pr-1 py-2.5 text-left hover:bg-background/60 transition-colors ${
+                  rule.active ? "" : "opacity-60"
+                }`}
+              >
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-medium truncate">{rule.description}</span>
+                  <span className="block text-xs text-muted truncate mt-0.5">
+                    {describeRule(rule, data?.categories ?? [])}
+                  </span>
+                </span>
+                <span
+                  className={`text-right text-sm font-semibold tabular ${rule.type === "income" ? "text-income" : ""}`}
+                >
+                  <MoneyText
+                    cents={rule.calculationMode === "per_day" ? rule.dailyRateCents || rule.amountCents : rule.amountCents}
+                  />
+                  {rule.calculationMode === "per_day" && (
+                    <span className="block text-xs font-normal text-muted">por dia</span>
+                  )}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleActive(rule)}
+                aria-label={rule.active ? `Pausar ${rule.description}` : `Voltar a usar ${rule.description}`}
+                className="shrink-0 mr-1.5 w-11 h-11 flex items-center justify-center rounded-xl text-muted hover:text-foreground"
+              >
+                {rule.active ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+              </button>
+            </li>
+          ))}
+        </EntryList>
+      </Section>
+    );
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <Link
-              href="/financas"
-              className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-foreground transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" /> Voltar para Finanças
-            </Link>
-          </div>
-          <h1 className="text-3xl text-foreground font-display font-black tracking-tight flex items-center gap-2">
-            <CalendarClock className="w-7 h-7 text-navy dark:text-naples" />
-            Recorrências
-          </h1>
-          <p className="text-sm text-muted mt-1">
-            Contas fixas, salários e assinaturas que geram previsões automáticas.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={handleGenerateThisMonth}
-            isLoading={isGenerating}
-            title="Gera previsões para o mês atual com base nas regras ativas"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-naples" />
-            Gerar Previsões do Mês
-          </Button>
-
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() => setIsModalOpen(true)}
-          >
+    <div className="space-y-5 max-w-2xl">
+      <PageHeader
+        title="Contas fixas"
+        description="Entram sozinhas no calendário todo mês."
+        backHref="/financas"
+        backLabel="Finanças"
+        actions={
+          <Button variant="secondary" onClick={() => setModal({ rule: null })}>
             <Plus className="w-4 h-4" />
-            Nova Recorrência
+            Nova
           </Button>
-        </div>
-      </header>
-
-      {/* Lista de Recorrências */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Regras de Recorrência Cadastradas</CardTitle>
-          <CardDescription>
-            {recurrences.length} regra(s) ativa(s) ou pausada(s)
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="p-0">
-          {isLoading ? (
-            <div className="py-12 text-center text-sm text-muted">
-              Carregando regras...
-            </div>
-          ) : recurrences.length === 0 ? (
-            <div className="py-12 text-center text-sm text-muted">
-              Nenhuma recorrência cadastrada ainda.
-              <div className="mt-3">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setIsModalOpen(true)}
-                >
-                  <Plus className="w-4 h-4" /> Cadastrar Primeira Recorrência
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="divide-y divide-border/60">
-              {recurrences.map((rec) => {
-                const category = getCategory(rec.categoryId);
-                const isIncome = rec.type === "income";
-
-                return (
-                  <div
-                    key={rec.id}
-                    className={`flex items-center justify-between p-4 sm:px-6 hover:bg-surface/50 transition-colors group ${
-                      !rec.active ? "opacity-60 bg-muted/5" : ""
-                    }`}
-                  >
-                    <div className="flex items-center gap-3.5">
-                      <div
-                        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
-                          isIncome
-                            ? "bg-income/10 text-income"
-                            : "bg-expense/10 text-expense"
-                        }`}
-                      >
-                        {isIncome ? (
-                          <ArrowDownLeft className="w-5 h-5" />
-                        ) : (
-                          <ArrowUpRight className="w-5 h-5" />
-                        )}
-                      </div>
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-semibold text-foreground">
-                            {rec.description}
-                          </p>
-                          <Badge
-                            variant={rec.active ? "success" : "neutral"}
-                            size="sm"
-                          >
-                            {rec.active ? "Ativa" : "Pausada"}
-                          </Badge>
-                          {rec.calculationMode === "per_day" && (
-                            <Badge variant="forecast" size="sm">
-                              Diária (Seg-Qui)
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="text-xs text-muted mt-0.5">
-                          {rec.calculationMode === "per_day" ? (
-                            <>
-                              R$ {((rec.dailyRateCents || rec.amountCents) / 100).toFixed(2).replace(".", ",")}/dia · Vence dia {rec.dayOfMonth} (mês seguinte) · Isento: Jan e Fev
-                            </>
-                          ) : rec.dayOfMonth === 0 ? (
-                            "5º dia útil do mês (Salário CLT)"
-                          ) : (
-                            `Todo dia ${rec.dayOfMonth}`
-                          )}{" "}
-                          · {category?.name ?? "Sem categoria"}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 text-right">
-                      <div>
-                        <p
-                          className={`text-sm font-semibold tabular ${
-                            isIncome ? "text-income" : "text-foreground"
-                          }`}
-                        >
-                          {rec.calculationMode === "per_day" ? (
-                            <span className="text-xs text-muted font-normal block">
-                              Cálculo dinâmico
-                            </span>
-                          ) : (
-                            <MoneyText
-                              cents={rec.amountCents}
-                              prefix={isIncome ? "+" : "-"}
-                            />
-                          )}
-                        </p>
-
-                        <button
-                          onClick={() => handleToggleActive(rec.id, rec.active)}
-                          className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-muted hover:text-foreground transition-colors"
-                          title="Alternar ativação"
-                        >
-                          <Power className="w-3 h-3" />
-                          {rec.active ? "Pausar" : "Ativar"}
-                        </button>
-                      </div>
-
-                      {/* Botão de Editar */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingRecurrence(rec);
-                          setIsModalOpen(true);
-                        }}
-                        className="p-2 text-muted hover:text-foreground hover:bg-surface rounded-xl transition-all"
-                        title="Editar regra de recorrência"
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-
-                      {/* Botão de Excluir com Confirmação Segura */}
-                      <button
-                        type="button"
-                        onClick={() => setDeletingRecurrence(rec)}
-                        className="p-2 text-muted hover:text-expense hover:bg-expense/10 rounded-xl transition-all"
-                        title="Remover regra de recorrência"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Modal de Criação / Edição de Recorrência */}
-      <RecurrenceModal
-        isOpen={isModalOpen}
-        onClose={() => {
-          setIsModalOpen(false);
-          setEditingRecurrence(null);
-        }}
-        recurrenceToEdit={editingRecurrence}
-        onSuccess={loadData}
+        }
       />
 
+      {!data ? (
+        <ListSkeleton rows={5} />
+      ) : rules.length === 0 ? (
+        <div className="rounded-card border border-border bg-surface">
+          <EmptyState
+            icon={Repeat}
+            title="Nenhuma conta fixa ainda"
+            description="Cadastre aluguel, internet e salário uma vez só."
+            action={<Button onClick={() => setModal({ rule: null })}>Cadastrar</Button>}
+          />
+        </div>
+      ) : (
+        <>
+          <StatRow
+            items={[
+              { label: "Recebe por mês", value: <MoneyText cents={averageOf("income")} />, tone: "income" },
+              { label: "Paga por mês", value: <MoneyText cents={averageOf("expense")} /> },
+            ]}
+            note="Média dos próximos 12 meses."
+          />
+          {renderGroup("Eu pago", rules.filter((r) => r.type === "expense"))}
+          {renderGroup("Eu recebo", rules.filter((r) => r.type === "income"))}
+        </>
+      )}
 
-      {/* Modal de Confirmação de Exclusão */}
-      <Modal
-        isOpen={!!deletingRecurrence}
-        onClose={() => setDeletingRecurrence(null)}
-        title="Excluir Recorrência"
-        description="Tem certeza que deseja remover esta regra de recorrência?"
-        maxWidth="sm"
-      >
-        {deletingRecurrence && (
-          <div className="space-y-4">
-            <div className="p-3.5 rounded-xl bg-surface border border-border space-y-1 text-sm">
-              <p className="font-semibold text-foreground">
-                {deletingRecurrence.description}
-              </p>
-              <p className="text-xs text-muted">
-                Valor: <MoneyText cents={deletingRecurrence.amountCents} /> · {deletingRecurrence.dayOfMonth === 0 ? "5º dia útil" : `Todo dia ${deletingRecurrence.dayOfMonth}`}
-              </p>
-            </div>
+      <RecurrenceModal
+        isOpen={!!modal}
+        onClose={() => setModal(null)}
+        recurrenceToEdit={modal?.rule}
+        onSuccess={loadData}
+        onDelete={() => {
+          setToDelete(modal?.rule ?? null);
+          setModal(null);
+        }}
+      />
 
-            <p className="text-xs text-muted">
-              Previsões automáticas pendentes geradas por esta regra também serão removidas do calendário e das finanças.
-            </p>
-
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setDeletingRecurrence(null)}
-                disabled={isDeleting}
-              >
-                Cancelar
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                className="bg-rose-600 hover:bg-rose-700 text-white"
-                onClick={handleConfirmDelete}
-                isLoading={isDeleting}
-              >
-                Sim, Excluir Regra
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      <ConfirmModal
+        isOpen={!!toDelete}
+        onClose={() => setToDelete(null)}
+        onConfirm={handleDelete}
+        title="Excluir conta fixa?"
+        description={`As cobranças pendentes de "${toDelete?.description}" saem do calendário. O que já foi pago continua.`}
+        confirmText="Excluir"
+      />
     </div>
   );
 }
 
+export default function RecorrenciasPage() {
+  return (
+    <React.Suspense fallback={<ListSkeleton rows={5} />}>
+      <RecurrencesContent />
+    </React.Suspense>
+  );
+}

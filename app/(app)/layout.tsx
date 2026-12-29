@@ -1,14 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { BottomNav } from "@/components/layout/BottomNav";
 import { Fab } from "@/components/layout/Fab";
 import { notifyDataChanged } from "@/store/useDataRefresh";
+import { useQuickAdd } from "@/store/useQuickAdd";
 import { QuickTransactionModal } from "@/components/financas/QuickTransactionModal";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
+  const quickAdd = useQuickAdd();
 
   return (
     <div className="min-h-screen flex bg-background text-foreground">
@@ -19,23 +20,24 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
 
       {/* Área Principal de Conteúdo */}
       <div className="flex-1 flex flex-col min-w-0">
-        <main className="flex-1 px-4 sm:px-8 py-6 sm:py-8 pb-28 lg:pb-12 max-w-7xl w-full mx-auto">
+        <main className="flex-1 [--gutter:1rem] px-4 sm:px-8 pt-[max(1rem,env(safe-area-inset-top))] sm:pt-8 pb-28 lg:pb-24 max-w-6xl w-full mx-auto">
           {children}
         </main>
       </div>
 
       {/* Botão Flutuante Desktop */}
-      <Fab onClick={() => setIsQuickAddOpen(true)} />
+      <Fab onClick={() => quickAdd.open()} />
 
       {/* Navegação Inferior Mobile */}
       <React.Suspense fallback={null}>
-        <BottomNav onQuickAdd={() => setIsQuickAddOpen(true)} />
+        <BottomNav onQuickAdd={() => quickAdd.open()} />
       </React.Suspense>
 
       {/* Modal Global de Novo Lançamento */}
       <QuickTransactionModal
-        isOpen={isQuickAddOpen}
-        onClose={() => setIsQuickAddOpen(false)}
+        isOpen={quickAdd.isOpen}
+        initialDate={quickAdd.date}
+        onClose={quickAdd.close}
         onSuccess={notifyDataChanged}
       />
     </div>

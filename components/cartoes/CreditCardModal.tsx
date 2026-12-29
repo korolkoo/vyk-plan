@@ -1,22 +1,25 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import toast from "react-hot-toast";
-import { parseMoneyToCents } from "@/utils/money";
-import { Modal } from "@/components/ui/Modal";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { getAccountsAction } from "@/actions/contas";
 import { createCreditCardAction, updateCreditCardAction } from "@/actions/cartoes";
+import { getAccountsAction } from "@/actions/contas";
+import { Chip, ChipRow } from "@/components/ui/Chip";
+import { ColorPicker } from "@/components/ui/ColorPicker";
+import { FormFooter } from "@/components/ui/FormFooter";
+import { Input } from "@/components/ui/Input";
+import { Modal } from "@/components/ui/Modal";
+import { MoneyInput } from "@/components/ui/MoneyInput";
+import { getErrorMessage } from "@/utils/errors";
 import type { BankAccountWithBalance, CreditCard } from "@/types/types";
 
-const CARD_COLORS = [
-  { name: "Navy VYK", hex: "#173B64" },
+const COLORS = [
+  { name: "Azul vyk", hex: "#173B64" },
   { name: "Roxo", hex: "#8A05BE" },
   { name: "Laranja", hex: "#FF7A00" },
-  { name: "Grafite / Black", hex: "#1F2937" },
-  { name: "Verde Esmeralda", hex: "#059669" },
-  { name: "Azul Cobalto", hex: "#2563EB" },
+  { name: "Grafite", hex: "#1F2937" },
+  { name: "Verde", hex: "#059669" },
+  { name: "Azul", hex: "#2563EB" },
   { name: "Bordô", hex: "#991B1B" },
   { name: "Dourado", hex: "#D97706" },
 ];
@@ -26,212 +29,124 @@ interface CreditCardModalProps {
   onClose: () => void;
   onSuccess?: () => void;
   cardToEdit?: CreditCard | null;
+  /** Pede a exclusão do cartão em edição */
+  onDelete?: () => void;
 }
 
-export function CreditCardModal({
-  isOpen,
-  onClose,
-  onSuccess,
-  cardToEdit,
-}: CreditCardModalProps) {
-  const [name, setName] = useState("");
-  const [limit, setLimit] = useState("");
-  const [closingDay, setClosingDay] = useState("20");
-  const [dueDay, setDueDay] = useState("27");
-  const [color, setColor] = useState(CARD_COLORS[0].hex);
-  const [paymentAccountId, setPaymentAccountId] = useState("");
+const isValidDay = (text: string) => /^\d{1,2}$/.test(text) && Number(text) >= 1 && Number(text) <= 31;
+
+export function CreditCardModal({ isOpen, ...props }: CreditCardModalProps) {
+  return isOpen ? <CreditCardForm {...props} /> : null;
+}
+
+function CreditCardForm({ onClose, onSuccess, cardToEdit, onDelete }: Omit<CreditCardModalProps, "isOpen">) {
+  const [name, setName] = useState(cardToEdit?.name ?? "");
+  const [limitCents, setLimitCents] = useState(cardToEdit?.limitCents ?? 0);
+  const [closingDay, setClosingDay] = useState(cardToEdit ? String(cardToEdit.closingDay) : "");
+  const [dueDay, setDueDay] = useState(cardToEdit ? String(cardToEdit.dueDay) : "");
+  const [color, setColor] = useState(cardToEdit?.color ?? COLORS[0].hex);
+  const [paymentAccountId, setPaymentAccountId] = useState(cardToEdit?.paymentAccountId ?? null);
   const [accounts, setAccounts] = useState<BankAccountWithBalance[]>([]);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   useEffect(() => {
-    if (isOpen) {
-      getAccountsAction().then((accs) => {
-        setAccounts(accs);
-      });
+    getAccountsAction().then(setAccounts).catch(console.error);
+  }, []);
 
-      if (cardToEdit) {
-        setName(cardToEdit.name);
-        setLimit((cardToEdit.limitCents / 100).toFixed(2).replace(".", ","));
-        setClosingDay(String(cardToEdit.closingDay));
-        setDueDay(String(cardToEdit.dueDay));
-        setColor(cardToEdit.color);
-        setPaymentAccountId(cardToEdit.paymentAccountId || "");
-      } else {
-        setName("");
-        setLimit("");
-        setClosingDay("20");
-        setDueDay("27");
-        setColor(CARD_COLORS[0].hex);
-        setPaymentAccountId("");
-      }
-    }
-  }, [isOpen, cardToEdit]);
+  const canSave = name.trim() !== "" && isValidDay(closingDay) && isValidDay(dueDay);
+  const dayError = (text: string) => (text && !isValidDay(text) ? "De 1 a 31" : undefined);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-
-    if (!name.trim()) {
-      toast.error("Informe o nome do cartão");
-      return;
-    }
-
-    const limitCents = parseMoneyToCents(limit);
-    if (limitCents === null || limitCents < 0) {
-      toast.error("Informe um limite válido");
-      return;
-    }
-
-    const cDay = parseInt(closingDay, 10);
-    const dDay = parseInt(dueDay, 10);
-    if (isNaN(cDay) || cDay < 1 || cDay > 31) {
-      toast.error("O dia de fechamento deve ser entre 1 e 31");
-      return;
-    }
-    if (isNaN(dDay) || dDay < 1 || dDay > 31) {
-      toast.error("O dia de vencimento deve ser entre 1 e 31");
-      return;
-    }
-
+    if (!canSave) return;
     try {
-      setIsSubmitting(true);
-
-      if (cardToEdit) {
-        await updateCreditCardAction(cardToEdit.id, {
-          name: name.trim(),
-          limitCents,
-          closingDay: cDay,
-          dueDay: dDay,
-          color,
-          paymentAccountId: paymentAccountId || null,
-        });
-        toast.success("Cartão atualizado com sucesso!");
-      } else {
-        await createCreditCardAction({
-          name: name.trim(),
-          limitCents,
-          closingDay: cDay,
-          dueDay: dDay,
-          color,
-          paymentAccountId: paymentAccountId || null,
-        });
-        toast.success("Cartão cadastrado com sucesso!");
-      }
-
-      if (onSuccess) onSuccess();
+      setIsSaving(true);
+      const data = {
+        name: name.trim(),
+        limitCents,
+        closingDay: Number(closingDay),
+        dueDay: Number(dueDay),
+        color,
+        paymentAccountId,
+      };
+      if (cardToEdit) await updateCreditCardAction(cardToEdit.id, data);
+      else await createCreditCardAction(data);
+      toast.success(cardToEdit ? "Alteração salva" : "Cartão criado");
+      onSuccess?.();
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Erro ao salvar cartão";
-      toast.error(msg);
-    } finally {
-      setIsSubmitting(false);
+      toast.error(getErrorMessage(err, "Não foi possível salvar. Tente de novo."));
+      setIsSaving(false);
     }
   };
 
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
-      title={cardToEdit ? "Editar Cartão" : "Novo Cartão de Crédito"}
-      description="Gerencie limites, datas de fatura e conta para pagamento."
+      title={cardToEdit ? "Editar cartão" : "Novo cartão"}
+      footer={
+        <FormFooter
+          form="card-form"
+          label={cardToEdit ? "Salvar" : "Criar cartão"}
+          isLoading={isSaving}
+          disabled={!canSave}
+          onDelete={cardToEdit ? onDelete : undefined}
+        />
+      }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {/* Nome do Cartão */}
+      <form id="card-form" onSubmit={handleSubmit} className="space-y-5">
         <Input
-          label="Nome do Cartão"
-          placeholder="Ex: Nubank Ultravioleta, XP Visa Infinite..."
+          id="card-name"
+          label="Nome"
+          placeholder="Visa Banrisul, Nubank"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          required
-          autoFocus
+          autoFocus={!cardToEdit}
         />
+        <MoneyInput id="card-limit" label="Limite" cents={limitCents} onChange={setLimitCents} />
 
-        {/* Limite Total */}
-        <Input
-          label="Limite Total"
-          placeholder="0,00"
-          inputMode="decimal"
-          value={limit}
-          onChange={(e) => setLimit(e.target.value)}
-          leftAddon={<span className="font-bold text-foreground">R$</span>}
-          required
-        />
-
-        {/* Dia de Fechamento e Vencimento */}
         <div className="grid grid-cols-2 gap-3">
           <Input
-            label="Dia Fechamento"
-            type="number"
-            min={1}
-            max={31}
+            id="card-closing-day"
+            label="Fecha no dia"
+            inputMode="numeric"
+            maxLength={2}
+            placeholder="20"
             value={closingDay}
-            onChange={(e) => setClosingDay(e.target.value)}
-            helperText="Melhor dia p/ compra"
-            required
+            onChange={(e) => setClosingDay(e.target.value.replace(/\D/g, ""))}
+            error={dayError(closingDay)}
           />
-
           <Input
-            label="Dia Vencimento"
-            type="number"
-            min={1}
-            max={31}
+            id="card-due-day"
+            label="Vence no dia"
+            inputMode="numeric"
+            maxLength={2}
+            placeholder="27"
             value={dueDay}
-            onChange={(e) => setDueDay(e.target.value)}
-            helperText="Dia de pagar fatura"
-            required
+            onChange={(e) => setDueDay(e.target.value.replace(/\D/g, ""))}
+            error={dayError(dueDay)}
           />
         </div>
 
-        {/* Conta de Pagamento Padrão */}
-        <div className="space-y-1.5 text-left">
-          <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-            Conta Padrão de Débito (Opcional)
-          </label>
-          <select
-            value={paymentAccountId}
-            onChange={(e) => setPaymentAccountId(e.target.value)}
-            className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-foreground focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring/20 shadow-xs"
-          >
-            <option value="">Nenhuma vinculada</option>
-            {accounts.map((acc) => (
-              <option key={acc.id} value={acc.id}>
-                {acc.name}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Seletor de Cores */}
-        <div className="space-y-1.5 text-left">
-          <label className="block text-xs font-semibold text-foreground uppercase tracking-wider">
-            Cor do Cartão
-          </label>
-          <div className="flex flex-wrap gap-2.5 pt-1">
-            {CARD_COLORS.map((c) => (
-              <button
-                key={c.hex}
-                type="button"
-                onClick={() => setColor(c.hex)}
-                className={`w-7 h-7 rounded-full border-2 transition-transform ${
-                  color === c.hex
-                    ? "scale-115 border-foreground shadow-xs ring-2 ring-primary/30"
-                    : "border-transparent opacity-80 hover:opacity-100 hover:scale-105"
-                }`}
-                style={{ backgroundColor: c.hex }}
-                title={c.name}
-              />
-            ))}
+        {accounts.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="text-sm font-medium">Conta que paga a fatura</p>
+            <ChipRow label="Conta que paga a fatura">
+              {accounts.map((account) => (
+                <Chip
+                  key={account.id}
+                  selected={paymentAccountId === account.id}
+                  onClick={() => setPaymentAccountId(paymentAccountId === account.id ? null : account.id)}
+                >
+                  {account.name}
+                </Chip>
+              ))}
+            </ChipRow>
           </div>
-        </div>
+        )}
 
-        {/* Botões */}
-        <div className="flex items-center justify-end gap-2 pt-3">
-          <Button type="button" variant="ghost" onClick={onClose} disabled={isSubmitting}>
-            Cancelar
-          </Button>
-          <Button type="submit" variant="primary" isLoading={isSubmitting}>
-            {cardToEdit ? "Salvar Alterações" : "Criar Cartão"}
-          </Button>
-        </div>
+        <ColorPicker label="Cor" options={COLORS} value={color} onChange={setColor} />
       </form>
     </Modal>
   );

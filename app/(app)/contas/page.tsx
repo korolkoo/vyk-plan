@@ -1,191 +1,147 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { useOnDataRefresh } from "@/store/useDataRefresh";
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import toast from "react-hot-toast";
+import { Landmark, Pencil, Plus } from "lucide-react";
 import { getAccountsAction } from "@/actions/contas";
-import type { BankAccountWithBalance } from "@/types/types";
-import { Card, CardContent } from "@/components/ui/Card";
+import { ACCOUNT_TYPES, AccountModal } from "@/components/contas/AccountModal";
 import { Button } from "@/components/ui/Button";
+import { softenColor } from "@/components/ui/CategoryIcon";
+import { EmptyState, ListSkeleton } from "@/components/ui/EmptyState";
+import { EntryList } from "@/components/ui/EntryRow";
+import { HeroPanel } from "@/components/ui/HeroPanel";
 import { MoneyText } from "@/components/ui/MoneyText";
-import { AccountModal } from "@/components/contas/AccountModal";
-import { Landmark, PiggyBank, Wallet, TrendingUp, Plus, Edit3 } from "lucide-react";
+import { PageHeader, Section } from "@/components/ui/PageHeader";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
+import { getErrorMessage } from "@/utils/errors";
+import { isSavingsAccount, sumBalances } from "@/utils/finance";
+import type { BankAccountWithBalance } from "@/types/types";
+
+function AccountGroup({
+  title,
+  accounts,
+  onEdit,
+}: {
+  title: string;
+  accounts: BankAccountWithBalance[];
+  onEdit: (account: BankAccountWithBalance) => void;
+}) {
+  if (accounts.length === 0) return null;
+  return (
+    <Section
+      title={title}
+      action={
+        accounts.length > 1 && (
+          <span className="text-sm text-muted tabular">
+            <MoneyText cents={sumBalances(accounts)} />
+          </span>
+        )
+      }
+    >
+      <EntryList>
+        {accounts.map((account) => {
+          const type = ACCOUNT_TYPES.find((t) => t.type === account.type) ?? ACCOUNT_TYPES[0];
+          return (
+            <li key={account.id} className="flex items-center">
+              <Link
+                href={`/financas/historico?conta=${account.id}`}
+                className="flex-1 min-w-0 min-h-17 flex items-center gap-3 pl-4 pr-1 py-2.5 hover:bg-background/60 transition-colors"
+              >
+                <span
+                  className="w-10 h-10 shrink-0 rounded-xl border border-border bg-background flex items-center justify-center"
+                  style={{ color: softenColor(account.color) }}
+                >
+                  <type.icon className="w-5 h-5" />
+                </span>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-medium truncate">{account.name}</span>
+                  <span className="block text-xs text-muted mt-0.5">{type.label}</span>
+                </span>
+                <span
+                  className={`text-base font-semibold tabular ${account.currentBalanceCents < 0 ? "text-expense" : ""}`}
+                >
+                  <MoneyText cents={account.currentBalanceCents} />
+                </span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => onEdit(account)}
+                aria-label={`Editar ${account.name}`}
+                className="shrink-0 mr-1.5 w-11 h-11 flex items-center justify-center rounded-xl text-muted hover:text-foreground"
+              >
+                <Pencil className="w-4 h-4" />
+              </button>
+            </li>
+          );
+        })}
+      </EntryList>
+    </Section>
+  );
+}
 
 export default function ContasPage() {
-  const [accounts, setAccounts] = useState<BankAccountWithBalance[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isModalOpen, setIsModalOpen] = useState(false);
-  const [accountToEdit, setAccountToEdit] = useState<BankAccountWithBalance | null>(null);
+  const [accounts, setAccounts] = useState<BankAccountWithBalance[] | null>(null);
+  const [modal, setModal] = useState<{ account: BankAccountWithBalance | null } | null>(null);
 
   const loadAccounts = useCallback(async () => {
     try {
-      setIsLoading(true);
-      const data = await getAccountsAction();
-      setAccounts(data);
-    } catch (err) {
-      console.error("Erro ao carregar contas:", err);
-    } finally {
-      setIsLoading(false);
+      setAccounts(await getAccountsAction());
+    } catch (err: unknown) {
+      setAccounts((current) => current ?? []);
+      toast.error(getErrorMessage(err, "Não foi possível carregar as contas"));
     }
   }, []);
 
   useEffect(() => {
-    loadAccounts();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- só altera o estado depois da resposta do servidor
+    void loadAccounts();
   }, [loadAccounts]);
-
   useOnDataRefresh(loadAccounts);
 
-  const totalBalance = accounts.reduce(
-    (acc, b) => acc + b.currentBalanceCents,
-    0
-  );
-
-  const getAccountIcon = (type: string) => {
-    switch (type) {
-      case "savings":
-        return PiggyBank;
-      case "wallet":
-        return Wallet;
-      case "investment":
-        return TrendingUp;
-      default:
-        return Landmark;
-    }
-  };
-
-  const handleOpenCreate = () => {
-    setAccountToEdit(null);
-    setIsModalOpen(true);
-  };
-
-  const handleOpenEdit = (acc: BankAccountWithBalance) => {
-    setAccountToEdit(acc);
-    setIsModalOpen(true);
-  };
+  const edit = (account: BankAccountWithBalance) => setModal({ account });
 
   return (
-    <div className="space-y-6 animate-in fade-in duration-300">
-      {/* Topo / Título e Ação */}
-      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-3xl text-foreground font-bold tracking-tight">
-            Minhas Contas
-          </h1>
-          <p className="text-sm text-muted mt-1">
-            Gestão de contas correntes, investimentos, poupança e carteiras.
-          </p>
-        </div>
-
-        <Button
-          onClick={handleOpenCreate}
-          variant="primary"
-          className="self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Nova Conta</span>
-        </Button>
-      </header>
-
-      {/* Card de Patrimônio Total */}
-      <Card variant="alice">
-        <CardContent className="p-6">
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted">
-            Saldo Total em Contas
-          </p>
-          <p className="text-3xl sm:text-4xl font-extrabold tabular text-navy dark:text-aurora mt-1">
-            <MoneyText cents={totalBalance} />
-          </p>
-          <p className="text-xs text-muted mt-1">
-            {accounts.length} conta(s) ativa(s) no Neon PostgreSQL
-          </p>
-        </CardContent>
-      </Card>
-
-      {/* Grid de Contas */}
-      {isLoading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {[1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className="h-36 rounded-card bg-surface/50 border border-border animate-pulse"
-            />
-          ))}
-        </div>
-      ) : accounts.length === 0 ? (
-        <Card className="text-center py-12 px-4 border-dashed">
-          <div className="w-12 h-12 rounded-full bg-accent/20 text-accent-foreground flex items-center justify-center mx-auto mb-3">
-            <Landmark className="w-6 h-6" />
-          </div>
-          <h3 className="text-lg font-semibold text-foreground">
-            Nenhuma conta cadastrada ainda
-          </h3>
-          <p className="text-sm text-muted max-w-sm mx-auto mt-1 mb-5">
-            Cadastre sua conta bancária (Nubank, Inter, Itaú...) ou carteira física para começar o controle.
-          </p>
-          <Button onClick={handleOpenCreate} variant="primary">
+    <div className="space-y-5 max-w-2xl">
+      <PageHeader
+        title="Contas"
+        actions={
+          <Button variant="secondary" onClick={() => setModal({ account: null })}>
             <Plus className="w-4 h-4" />
-            <span>Cadastrar Primeira Conta</span>
+            Nova conta
           </Button>
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {accounts.map((account) => {
-            const Icon = getAccountIcon(account.type);
+        }
+      />
 
-            return (
-              <Card
-                key={account.id}
-                interactive
-                onClick={() => handleOpenEdit(account)}
-                className="group relative"
-              >
-                <CardContent className="p-5 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div
-                        className="w-10 h-10 rounded-xl flex items-center justify-center text-white shrink-0 shadow-2xs"
-                        style={{ backgroundColor: account.color }}
-                      >
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h3 className="font-semibold text-foreground text-sm group-hover:text-navy dark:group-hover:text-naples transition-colors">
-                          {account.name}
-                        </h3>
-                        <p className="text-xs text-muted capitalize">
-                          {account.type === "checking"
-                            ? "Conta Corrente"
-                            : account.type === "savings"
-                            ? "Poupança"
-                            : account.type === "wallet"
-                            ? "Carteira"
-                            : "Investimento"}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="opacity-0 group-hover:opacity-100 transition-opacity p-1.5 rounded-lg text-muted hover:text-foreground">
-                      <Edit3 className="w-4 h-4" />
-                    </div>
-                  </div>
-
-                  <div className="pt-2 border-t border-border/40 flex items-baseline justify-between">
-                    <span className="text-xs text-muted">Saldo Atual</span>
-                    <span className="text-xl font-bold tabular text-foreground">
-                      <MoneyText cents={account.currentBalanceCents} />
-                    </span>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
+      {!accounts ? (
+        <ListSkeleton rows={4} />
+      ) : accounts.length === 0 ? (
+        <div className="rounded-card border border-border bg-surface">
+          <EmptyState
+            icon={Landmark}
+            title="Nenhuma conta ainda"
+            description="Cadastre a conta do banco ou o dinheiro da carteira para o app somar tudo."
+            action={<Button onClick={() => setModal({ account: null })}>Cadastrar conta</Button>}
+          />
         </div>
+      ) : (
+        <>
+          <HeroPanel>
+            <p className="text-sm text-powder">Total nas contas</p>
+            <p className="mt-1 text-4xl font-semibold tracking-tight tabular">
+              <MoneyText cents={sumBalances(accounts)} className="!text-inherit" />
+            </p>
+            <p className="mt-1 text-sm text-powder">Toque em uma conta para ver o extrato.</p>
+          </HeroPanel>
+          <AccountGroup title="Dia a dia" accounts={accounts.filter((a) => !isSavingsAccount(a))} onEdit={edit} />
+          <AccountGroup title="Guardado" accounts={accounts.filter(isSavingsAccount)} onEdit={edit} />
+        </>
       )}
 
-      {/* Modal de Criação / Edição */}
       <AccountModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        accountToEdit={accountToEdit}
+        isOpen={!!modal}
+        onClose={() => setModal(null)}
+        accountToEdit={modal?.account}
         onSuccess={loadAccounts}
       />
     </div>

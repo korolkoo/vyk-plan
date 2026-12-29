@@ -31,13 +31,13 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         {label && (
           <label
             htmlFor={inputId}
-            className="block text-xs font-semibold text-foreground uppercase tracking-wider"
+            className="block text-sm font-medium text-foreground"
           >
             {label}
           </label>
         )}
         <div
-          className={`flex items-center rounded-xl border bg-surface transition-all duration-150 px-3 py-2 text-sm shadow-xs ${
+          className={`flex items-center rounded-xl border bg-surface transition duration-150 px-3 min-h-11 text-sm ${
             error
               ? "border-expense ring-1 ring-expense/40"
               : "border-border hover:border-powder focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20"

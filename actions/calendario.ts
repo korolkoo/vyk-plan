@@ -29,6 +29,11 @@ export interface CalendarEvent {
   status: "pending" | "paid";
   color?: string;
   cardName?: string;
+  /** Preenchido em fechamento, vencimento e compra no cartão */
+  cardId?: string;
+  /** Veio de uma conta fixa */
+  isRecurring?: boolean;
+  categoryId?: string | null;
   isForecast?: boolean;
   /** Compra no cartão: é quitada junto com a fatura */
   isCardPurchase?: boolean;
@@ -125,6 +130,9 @@ export async function getCalendarEventsAction(
       status,
       color,
       cardName,
+      cardId: tx.creditCardId ?? undefined,
+      isRecurring: !!tx.recurrenceId,
+      categoryId: tx.categoryId,
       isForecast: tx.isForecast,
       isCardPurchase: cardPurchase,
       excludeFromTotal: cardPurchase || isInvoicePayment(tx),
@@ -144,12 +152,13 @@ export async function getCalendarEventsAction(
 
       events.push({
         id: `card_close_${card.id}_${monthStr}`,
-        title: `Fechamento ${card.name}`,
+        title: `Fatura do ${card.name} fecha`,
         date: closingDate,
         type: "card_closing",
         status: "paid", // informativo
         color: card.color,
         cardName: card.name,
+        cardId: card.id,
       });
 
       // Data de Vencimento da Fatura no mês
@@ -168,13 +177,14 @@ export async function getCalendarEventsAction(
 
       events.push({
         id: `card_due_${card.id}_${monthStr}`,
-        title: `Vencimento ${card.name}`,
+        title: `Fatura do ${card.name}`,
         date: dueDate,
         amountCents: invoiceTotalCents > 0 ? invoiceTotalCents : undefined,
         type: "card_due",
         status: inv?.status === "paid" ? "paid" : "pending",
         color: card.color,
         cardName: card.name,
+        cardId: card.id,
       });
     }
   }
@@ -195,7 +205,7 @@ export async function getCalendarEventsAction(
   for (const inst of installments) {
     events.push({
       id: inst.id,
-      title: `💍 ${inst.itemName}`,
+      title: inst.itemName,
       date: inst.dueDate,
       amountCents: inst.amountCents,
       type: "wedding",

@@ -2,123 +2,92 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import toast from "react-hot-toast";
-import { signIn } from "@/lib/auth-client";
+import { Eye, EyeOff } from "lucide-react";
 import { Logo } from "@/components/layout/Logo";
-import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
-import { Card, CardContent } from "@/components/ui/Card";
-import { ThemeToggle } from "@/components/layout/ThemeToggle";
-import { Lock, Mail, ShieldCheck } from "lucide-react";
+import { Input } from "@/components/ui/Input";
+import { signIn } from "@/lib/auth-client";
 
 export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [isPasswordVisible, setIsPasswordVisible] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !password) {
-      toast.error("Informe seu e-mail e senha.");
-      return;
-    }
-
+    setError(null);
     setIsLoading(true);
-
     try {
-      const result = await signIn.email({
-        email,
-        password,
-      });
-
+      const result = await signIn.email({ email: email.trim(), password });
       if (result.error) {
-        toast.error(
-          result.error.message || "Credenciais inválidas. Verifique seu e-mail e senha."
+        setError(
+          result.error.status === 429
+            ? "Muitas tentativas. Espere um minuto e tente de novo."
+            : result.error.status && result.error.status >= 500
+              ? "O servidor não respondeu. Tente de novo em instantes."
+              : "E-mail ou senha incorretos."
         );
         setIsLoading(false);
         return;
       }
-
-      toast.success("Login realizado com sucesso!");
       router.push("/");
       router.refresh();
     } catch {
-      toast.error("Erro ao conectar com o servidor. Tente novamente.");
+      setError("Sem conexão com o servidor. Confira a internet e tente de novo.");
       setIsLoading(false);
     }
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-background text-foreground p-6 sm:p-8">
-      {/* Topo com alternador de tema */}
-      <header className="flex justify-end max-w-md w-full mx-auto">
-        <ThemeToggle />
-      </header>
-
-      {/* Caixa Central de Login */}
-      <main className="w-full max-w-sm mx-auto space-y-8 my-auto animate-in fade-in duration-300">
-        <div className="text-center space-y-2">
-          <Logo size="lg" withLink={false} />
-          <h1 className="text-2xl font-bold font-display text-foreground tracking-tight mt-1">
-            Entrar no VYK Plan
-          </h1>
-          <p className="text-xs text-muted">
-            Planejamento financeiro, casamento & empresa.
-          </p>
-        </div>
-
-        <Card className="shadow-lg border-border/80">
-          <CardContent className="p-6 sm:p-7 space-y-5">
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <Input
-                label="E-mail"
-                type="email"
-                placeholder="seu-email@vyk.local"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                leftAddon={<Mail className="w-4 h-4 text-muted" />}
-                required
-                autoComplete="email"
-                autoFocus
-              />
-
-              <Input
-                label="Senha"
-                type="password"
-                placeholder="••••••••"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                leftAddon={<Lock className="w-4 h-4 text-muted" />}
-                required
-                autoComplete="current-password"
-              />
-
-              <div className="pt-2">
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="lg"
-                  className="w-full text-base font-semibold"
-                  isLoading={isLoading}
-                >
-                  Entrar no App
-                </Button>
-              </div>
-            </form>
-
-            <div className="flex items-center gap-2 justify-center pt-2 text-[11px] text-muted border-t border-border/50">
-              <ShieldCheck className="w-3.5 h-3.5 text-navy dark:text-naples" />
-              <span>Acesso restrito exclusivo para Yuri & Vithória</span>
-            </div>
-          </CardContent>
-        </Card>
-      </main>
-
-      {/* Rodapé minimalista */}
-      <footer className="text-center text-xs text-muted/70 py-4">
-        vyk plan · 2026
-      </footer>
-    </div>
+    <main className="min-h-dvh flex flex-col bg-navy dark:bg-background">
+      <div className="flex-1 min-h-40 flex items-center justify-center text-alice">
+        <Logo size="lg" withLink={false} className="!text-alice" />
+      </div>
+      <div className="w-full sm:max-w-md sm:mx-auto sm:mb-[18dvh] bg-surface text-foreground rounded-t-2xl sm:rounded-card border border-border px-6 pt-7 pb-[max(2rem,env(safe-area-inset-bottom))]">
+        <h1 className="text-2xl">Entrar</h1>
+        <form onSubmit={handleSubmit} className="mt-5 space-y-5">
+          <Input
+            id="login-email"
+            label="E-mail"
+            type="email"
+            autoComplete="email"
+            inputMode="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
+          <Input
+            id="login-password"
+            label="Senha"
+            type={isPasswordVisible ? "text" : "password"}
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            rightAddon={
+              <button
+                type="button"
+                onClick={() => setIsPasswordVisible((v) => !v)}
+                aria-label={isPasswordVisible ? "Esconder senha" : "Mostrar senha"}
+                className="-mr-3 w-11 h-11 flex items-center justify-center rounded-xl hover:text-foreground"
+              >
+                {isPasswordVisible ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </button>
+            }
+          />
+          {error && (
+            <p role="alert" className="text-sm text-expense">
+              {error}
+            </p>
+          )}
+          <Button type="submit" size="lg" className="w-full" isLoading={isLoading}>
+            Entrar
+          </Button>
+        </form>
+      </div>
+    </main>
   );
 }

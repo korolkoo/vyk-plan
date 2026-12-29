@@ -1,266 +1,122 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import toast from "react-hot-toast";
-import { Modal } from "@/components/ui/Modal";
-import { ConfirmModal } from "@/components/ui/ConfirmModal";
-import { Button } from "@/components/ui/Button";
+import { History, Trash2 } from "lucide-react";
 import {
-  getGoalContributionsAction,
   deleteContributionAction,
-  type GoalWithDetails,
+  getGoalContributionsAction,
   type GoalContributionItem,
+  type GoalWithDetails,
 } from "@/actions/metas";
-import { formatCurrency, formatDate } from "@/utils/format";
-import {
-  History,
-  Trash2,
-  PiggyBank,
-  Plus,
-  ArrowUpRight,
-  ArrowDownLeft,
-  Sparkles,
-} from "lucide-react";
+import { Button } from "@/components/ui/Button";
+import { ConfirmModal } from "@/components/ui/ConfirmModal";
+import { EmptyState, ListSkeleton } from "@/components/ui/EmptyState";
+import { EntryList } from "@/components/ui/EntryRow";
+import { Modal } from "@/components/ui/Modal";
+import { MoneyText } from "@/components/ui/MoneyText";
+import { getErrorMessage } from "@/utils/errors";
+import { formatDate } from "@/utils/format";
 
 interface GoalDetailsModalProps {
-  isOpen: boolean;
+  goal: GoalWithDetails;
   onClose: () => void;
-  goal: GoalWithDetails | null;
-  onOpenContribute: (mode?: "deposit" | "withdraw") => void;
+  onContribute: (mode: "deposit" | "withdraw") => void;
   onSuccess?: () => void;
 }
 
-export function GoalDetailsModal({
-  isOpen,
-  onClose,
-  goal,
-  onOpenContribute,
-  onSuccess,
-}: GoalDetailsModalProps) {
-  const [contributions, setContributions] = useState<GoalContributionItem[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+/** Tudo que já foi guardado e retirado de uma meta. */
+export function GoalDetailsModal({ goal, onClose, onContribute, onSuccess }: GoalDetailsModalProps) {
+  const [contributions, setContributions] = useState<GoalContributionItem[] | null>(null);
+  const [toDelete, setToDelete] = useState<GoalContributionItem | null>(null);
 
-  const loadContributions = async () => {
-    if (!goal) return;
-    setIsLoading(true);
+  const load = useCallback(async () => {
     try {
       const res = await getGoalContributionsAction(goal.id);
-      if (res.success && res.contributions) {
-        setContributions(res.contributions);
-      } else {
-        toast.error(res.error || "Erro ao carregar histórico");
-      }
-    } catch {
-      toast.error("Erro ao carregar histórico");
-    } finally {
-      setIsLoading(false);
+      if (!res.success || !res.contributions) throw new Error(res.error);
+      setContributions(res.contributions);
+    } catch (err: unknown) {
+      setContributions([]);
+      toast.error(getErrorMessage(err, "Não foi possível carregar o histórico"));
     }
-  };
+  }, [goal.id]);
 
   useEffect(() => {
-    if (isOpen && goal) {
-      loadContributions();
-    }
-  }, [isOpen, goal?.id]);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- só altera o estado depois da resposta do servidor
+    void load();
+  }, [load]);
 
-  const [contributionToDelete, setContributionToDelete] = useState<{
-    id: string;
-    amountCents: number;
-  } | null>(null);
-
-  const handleConfirmDelete = async () => {
-    if (!contributionToDelete) return;
-
-    setDeletingId(contributionToDelete.id);
+  const handleDelete = async () => {
+    if (!toDelete) return;
     try {
-      const res = await deleteContributionAction(contributionToDelete.id);
-      if (res.success) {
-        toast.success("Movimentação removida com sucesso");
-        setContributions((prev) => prev.filter((c) => c.id !== contributionToDelete.id));
-        setContributionToDelete(null);
-        onSuccess?.();
-      } else {
-        toast.error(res.error || "Erro ao remover registro");
-      }
-    } catch {
-      toast.error("Erro ao remover registro");
-    } finally {
-      setDeletingId(null);
+      const res = await deleteContributionAction(toDelete.id);
+      if (!res.success) throw new Error(res.error);
+      toast.success("Registro excluído");
+      setContributions((current) => current?.filter((c) => c.id !== toDelete.id) ?? null);
+      onSuccess?.();
+    } catch (err: unknown) {
+      toast.error(getErrorMessage(err, "Não foi possível excluir. Tente de novo."));
     }
   };
-
-  if (!goal) return null;
 
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
-      title={`Histórico: ${goal.name}`}
-      description="Aportes e resgates vinculados a esta meta."
-      maxWidth="md"
-    >
-      <div className="space-y-4">
-        {/* Banner de Provisão Recomendada até a Data Alvo */}
-        {goal.targetDate && goal.recommendedMonthlyCents && goal.recommendedMonthlyCents > 0 && (
-          <div className="p-3.5 rounded-xl bg-gradient-to-r from-powder/20 to-powder/5 border border-powder/40 flex items-start gap-3">
-            <Sparkles className="w-5 h-5 text-powder shrink-0 mt-0.5" />
-            <div className="text-xs space-y-0.5">
-              <p className="font-bold text-foreground">
-                Planejamento de Provisão Mensal
-              </p>
-              <p className="text-muted">
-                Para ter o valor total de <strong>{formatCurrency(goal.targetCents)}</strong> garantido até{" "}
-                <strong>{formatDate(goal.targetDate)}</strong>, a indicação é guardar{" "}
-                <span className="text-navy dark:text-naples font-bold">
-                  {formatCurrency(goal.recommendedMonthlyCents)}/mês
-                </span>{" "}
-                (restando {goal.monthsRemaining} meses).
-              </p>
-            </div>
-          </div>
-        )}
-
-        {/* Sumário */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-surface border border-border">
-          <div>
-            <span className="text-xs text-muted block">Saldo Atual Reservado</span>
-            <span className="text-xl font-bold tabular text-navy dark:text-naples">
-              {formatCurrency(goal.savedCents)}
-            </span>
-            <span className="text-xs text-muted block mt-0.5">
-              Meta Alvo: {formatCurrency(goal.targetCents)}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                onClose();
-                onOpenContribute("withdraw");
-              }}
-              className="flex items-center gap-1.5 text-xs text-expense hover:bg-expense/10"
-              title="Resgatar ou descontar da meta"
-            >
-              <ArrowUpRight className="w-3.5 h-3.5" />
-              Resgatar (-)
-            </Button>
-
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => {
-                onClose();
-                onOpenContribute("deposit");
-              }}
-              className="flex items-center gap-1.5 text-xs"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Aportar (+)
-            </Button>
-          </div>
-        </div>
-
-        {/* Lista de Movimentações */}
-        <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
-          {isLoading ? (
-            <div className="py-8 text-center text-sm text-muted">
-              Carregando histórico...
-            </div>
-          ) : contributions.length === 0 ? (
-            <div className="py-8 text-center text-sm text-muted space-y-2">
-              <History className="w-8 h-8 mx-auto opacity-30" />
-              <p>Nenhuma movimentação registrada ainda.</p>
-            </div>
-          ) : (
-            contributions.map((c) => {
-              const isWithdraw = c.amountCents < 0;
-              return (
-                <div
-                  key={c.id}
-                  className="flex items-center justify-between p-3 rounded-xl border border-border hover:bg-surface/50 transition-colors"
-                >
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                        isWithdraw
-                          ? "bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                          : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
-                      }`}
-                    >
-                      {isWithdraw ? (
-                        <ArrowUpRight className="w-4 h-4" />
-                      ) : (
-                        <PiggyBank className="w-4 h-4" />
-                      )}
-                    </div>
-                    <div>
-                      <span className="text-xs font-semibold text-foreground block">
-                        {c.note || (isWithdraw ? "Resgate da meta" : "Aporte na meta")}
-                      </span>
-                      <span className="text-[11px] text-muted">
-                        {formatDate(c.date)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <span
-                      className={`text-sm font-bold tabular ${
-                        isWithdraw
-                          ? "text-rose-600 dark:text-rose-400"
-                          : "text-emerald-600 dark:text-emerald-400"
-                      }`}
-                    >
-                      {isWithdraw
-                        ? `-${formatCurrency(Math.abs(c.amountCents))}`
-                        : `+${formatCurrency(c.amountCents)}`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setContributionToDelete({
-                          id: c.id,
-                          amountCents: c.amountCents,
-                        })
-                      }
-                      disabled={deletingId === c.id}
-                      className="text-muted hover:text-rose-500 p-1.5 rounded-lg hover:bg-rose-500/10 transition-colors disabled:opacity-50"
-                      title="Excluir registro"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        <div className="flex justify-end pt-3 border-t border-border">
-          <Button variant="outline" onClick={onClose}>
-            Fechar
+      title={goal.name}
+      description="Histórico"
+      footer={
+        <div className="grid grid-cols-2 gap-2">
+          <Button variant="secondary" size="lg" onClick={() => onContribute("withdraw")} disabled={goal.savedCents <= 0}>
+            Retirar
+          </Button>
+          <Button size="lg" onClick={() => onContribute("deposit")}>
+            Guardar
           </Button>
         </div>
-      </div>
-
-      {/* Modal In-App de Confirmação de Exclusão */}
-      {contributionToDelete && (
-        <ConfirmModal
-          isOpen={!!contributionToDelete}
-          onClose={() => setContributionToDelete(null)}
-          onConfirm={handleConfirmDelete}
-          title="Remover Registro"
-          description={`Deseja realmente remover esta movimentação de ${formatCurrency(
-            Math.abs(contributionToDelete.amountCents)
-          )}? O saldo da meta será recalculado automaticamente.`}
-          confirmText="Remover"
-          cancelText="Cancelar"
-          variant="danger"
-        />
+      }
+    >
+      {!contributions ? (
+        <ListSkeleton rows={3} />
+      ) : contributions.length === 0 ? (
+        <EmptyState icon={History} title="Nada guardado ainda" />
+      ) : (
+        <EntryList>
+          {contributions.map((item) => {
+            const isWithdrawal = item.amountCents < 0;
+            return (
+              <li key={item.id} className="flex items-center gap-2 min-h-16 pl-4 pr-1.5 bg-background">
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-medium truncate">
+                    {item.note || (isWithdrawal ? "Retirada" : "Guardado")}
+                  </span>
+                  <span className="block text-xs text-muted mt-0.5">{formatDate(item.date)}</span>
+                </span>
+                <span className={`text-sm font-semibold tabular ${isWithdrawal ? "" : "text-income"}`}>
+                  <MoneyText cents={Math.abs(item.amountCents)} prefix={isWithdrawal ? "−" : "+"} />
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setToDelete(item)}
+                  aria-label={`Excluir registro de ${formatDate(item.date)}`}
+                  className="w-11 h-11 flex items-center justify-center rounded-xl text-muted hover:text-expense"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </li>
+            );
+          })}
+        </EntryList>
       )}
+
+      <ConfirmModal
+        isOpen={!!toDelete}
+        onClose={() => setToDelete(null)}
+        onConfirm={handleDelete}
+        title="Excluir registro?"
+        description="O valor guardado na meta é recalculado."
+        confirmText="Excluir"
+      />
     </Modal>
   );
 }

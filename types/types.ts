@@ -131,6 +131,20 @@ export interface Transaction {
   notes: string | null;
 }
 
+/** Movimentação do histórico, com a hora em que foi registrada */
+export interface HistoryEntry extends Transaction {
+  /** Data e hora em ISO */
+  createdAt: string;
+}
+
+/** Tudo que a tela de histórico precisa. Inclui contas arquivadas, para o passado ter nome. */
+export interface HistoryData {
+  entries: HistoryEntry[];
+  accounts: BankAccountWithBalance[];
+  cards: Pick<CreditCard, "id" | "name" | "color">[];
+  categories: Category[];
+}
+
 export type RecurrenceFrequency = "weekly" | "monthly" | "yearly";
 
 export interface Recurrence {

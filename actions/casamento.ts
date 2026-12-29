@@ -11,7 +11,9 @@ import { requireUser } from "@/lib/session";
 import { eq, desc, asc } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getWeddingFundEntries } from "@/lib/transaction-links";
+import { getLocalTodayDateString } from "@/utils/dates";
 import { getErrorMessage } from "@/utils/errors";
+import { estimatePayoffMonth } from "@/utils/finance";
 import { getDaysRemaining } from "@/utils/format";
 
 export interface WeddingInstallmentItem {
@@ -187,13 +189,11 @@ export async function getWeddingDataAction(): Promise<{
       ? Math.max(0, getDaysRemaining(settingsRow.weddingDate))
       : 0;
 
-    // Projeção simples de quitação: estimativa baseada na média ou 3 meses antes da data
-    let projectedPayoffDate: string | null = null;
-    if (settingsRow.weddingDate) {
-      const [y, m, d] = settingsRow.weddingDate.split("-").map(Number);
-      const payoff = new Date(y, m - 1 - 2, d); // 2 meses antes do casamento
-      projectedPayoffDate = payoff.toISOString().split("T")[0];
-    }
+    const projectedPayoffDate = estimatePayoffMonth(
+      remainingCents,
+      fundEntries,
+      getLocalTodayDateString()
+    );
 
     return {
       success: true,

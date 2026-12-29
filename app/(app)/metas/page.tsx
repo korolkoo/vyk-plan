@@ -1,367 +1,180 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { useOnDataRefresh } from "@/store/useDataRefresh";
-import { calculatePercentage, formatCurrency, formatDate } from "@/utils/format";
-import { Card, CardContent } from "@/components/ui/Card";
-import { ProgressBar } from "@/components/ui/ProgressBar";
-import { Button } from "@/components/ui/Button";
-import { usePrivacyStore } from "@/store/usePrivacyStore";
+import React, { useCallback, useEffect, useState } from "react";
+import toast from "react-hot-toast";
+import { Pencil, Plus, Target } from "lucide-react";
 import { getGoalsAction, type GoalWithDetails } from "@/actions/metas";
-import { GoalModal } from "@/components/metas/GoalModal";
 import { ContributeGoalModal } from "@/components/metas/ContributeGoalModal";
 import { GoalDetailsModal } from "@/components/metas/GoalDetailsModal";
-import {
-  Target,
-  Plane,
-  ShieldCheck,
-  Car,
-  Home,
-  Heart,
-  Sparkles,
-  Laptop,
-  GraduationCap,
-  TrendingUp,
-  Gift,
-  Trophy,
-  Plus,
-  PiggyBank,
-  History,
-  MoreVertical,
-  Edit2,
-  Calendar,
-} from "lucide-react";
+import { GoalIcon } from "@/components/metas/GoalIcon";
+import { GoalModal } from "@/components/metas/GoalModal";
+import { Button } from "@/components/ui/Button";
+import { EmptyState, ListSkeleton } from "@/components/ui/EmptyState";
+import { HeroPanel } from "@/components/ui/HeroPanel";
+import { MoneyText } from "@/components/ui/MoneyText";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { ProgressBar } from "@/components/ui/ProgressBar";
+import { useOnDataRefresh } from "@/store/useDataRefresh";
+import { getErrorMessage } from "@/utils/errors";
+import { calculatePercentage, formatDate } from "@/utils/format";
+
+type OpenModal =
+  | { kind: "form"; goalId: string | null }
+  | { kind: "details"; goalId: string }
+  | { kind: "contribute"; goalId: string; mode: "deposit" | "withdraw" };
+
+function GoalCard({ goal, onOpen }: { goal: GoalWithDetails; onOpen: (modal: OpenModal) => void }) {
+  const progress = calculatePercentage(goal.savedCents, goal.targetCents);
+  const missingCents = Math.max(0, goal.targetCents - goal.savedCents);
+  const isDone = missingCents === 0;
+
+  return (
+    <article className="rounded-card border border-border bg-surface p-4">
+      <div className="flex items-start gap-3">
+        <span className="w-10 h-10 shrink-0 rounded-xl border border-border bg-background flex items-center justify-center">
+          <GoalIcon name={goal.icon} color={goal.color} />
+        </span>
+        <div className="flex-1 min-w-0">
+          <h2 className="font-semibold truncate">{goal.name}</h2>
+          <p className="text-sm text-muted">
+            {goal.targetDate
+              ? `Até ${formatDate(goal.targetDate, { day: undefined, month: "long", year: "numeric" })}`
+              : "Sem prazo"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onOpen({ kind: "form", goalId: goal.id })}
+          aria-label={`Editar ${goal.name}`}
+          className="-mr-2.5 -mt-1.5 w-11 h-11 flex items-center justify-center rounded-xl text-muted hover:text-foreground"
+        >
+          <Pencil className="w-4 h-4" />
+        </button>
+      </div>
+
+      <div className="mt-4 flex items-baseline justify-between gap-3">
+        <p className="text-xl font-semibold tabular">
+          <MoneyText cents={goal.savedCents} />
+        </p>
+        <p className="text-sm text-muted tabular">
+          de <MoneyText cents={goal.targetCents} />
+        </p>
+      </div>
+      <ProgressBar value={progress} size="md" color={isDone ? "income" : "accent"} className="mt-2" />
+      <p className="mt-2 text-sm text-muted">
+        {isDone ? (
+          <span className="text-income font-medium">Meta alcançada</span>
+        ) : goal.recommendedMonthlyCents ? (
+          <>
+            Guarde <MoneyText cents={goal.recommendedMonthlyCents} className="text-foreground font-medium" /> por mês
+            para chegar a tempo
+          </>
+        ) : (
+          <>
+            Faltam <MoneyText cents={missingCents} />
+          </>
+        )}
+      </p>
+
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        <Button variant="secondary" onClick={() => onOpen({ kind: "details", goalId: goal.id })}>
+          Histórico
+        </Button>
+        <Button onClick={() => onOpen({ kind: "contribute", goalId: goal.id, mode: isDone ? "withdraw" : "deposit" })}>
+          {isDone ? "Usar" : "Guardar"}
+        </Button>
+      </div>
+    </article>
+  );
+}
 
 export default function MetasPage() {
-  const { isPrivate: isPrivacyMode } = usePrivacyStore();
-
-  const [goals, setGoals] = useState<GoalWithDetails[]>([]);
-  const [totalSavedCents, setTotalSavedCents] = useState(0);
-  const [totalTargetCents, setTotalTargetCents] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
-
-  // Modais
-  const [isGoalModalOpen, setIsGoalModalOpen] = useState(false);
-  const [editingGoal, setEditingGoal] = useState<GoalWithDetails | null>(null);
-
-  const [contributeGoal, setContributeGoal] = useState<GoalWithDetails | null>(null);
-  const [contributeMode, setContributeMode] = useState<"deposit" | "withdraw">("deposit");
-  const [detailsGoal, setDetailsGoal] = useState<GoalWithDetails | null>(null);
+  const [data, setData] = useState<{ goals: GoalWithDetails[]; savedCents: number; targetCents: number } | null>(null);
+  const [modal, setModal] = useState<OpenModal | null>(null);
 
   const loadData = useCallback(async () => {
-    setIsLoading(true);
     try {
       const res = await getGoalsAction();
-      if (res.success && res.goals) {
-        setGoals(res.goals);
-        setTotalSavedCents(res.totalSavedCents || 0);
-        setTotalTargetCents(res.totalTargetCents || 0);
-      }
-    } catch (err) {
-      console.error("Erro ao buscar metas:", err);
-    } finally {
-      setIsLoading(false);
+      if (!res.success || !res.goals) throw new Error(res.error);
+      setData({
+        goals: res.goals,
+        savedCents: res.totalSavedCents ?? 0,
+        targetCents: res.totalTargetCents ?? 0,
+      });
+    } catch (err: unknown) {
+      setData((current) => current ?? { goals: [], savedCents: 0, targetCents: 0 });
+      toast.error(getErrorMessage(err, "Não foi possível carregar as metas"));
     }
   }, []);
 
   useEffect(() => {
-    loadData();
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- só altera o estado depois da resposta do servidor
+    void loadData();
   }, [loadData]);
-
   useOnDataRefresh(loadData);
 
-  const getGoalIcon = (iconName: string) => {
-    switch (iconName) {
-      case "ShieldCheck":
-        return ShieldCheck;
-      case "Plane":
-        return Plane;
-      case "Home":
-        return Home;
-      case "Car":
-        return Car;
-      case "TrendingUp":
-        return TrendingUp;
-      case "GraduationCap":
-        return GraduationCap;
-      case "Laptop":
-        return Laptop;
-      case "Heart":
-        return Heart;
-      case "Sparkles":
-        return Sparkles;
-      case "Gift":
-        return Gift;
-      case "Trophy":
-        return Trophy;
-      default:
-        return Target;
-    }
-  };
-
-  const globalProgress =
-    totalTargetCents > 0
-      ? calculatePercentage(totalSavedCents, totalTargetCents)
-      : 0;
+  const selectedGoal = data?.goals.find((g) => g.id === modal?.goalId) ?? null;
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-3xl text-foreground">Metas & Reservas</h1>
-          <p className="text-sm text-muted mt-1">
-            Planejamento de objetivos, reservas e provisões para compromissos futuros (ex.: Faculdade após a bolsa, IPVA). O valor reservado fica blindado e fora do saldo livre para gastar.
-          </p>
+    <div className="space-y-5">
+      <PageHeader
+        title="Metas"
+        actions={
+          <Button variant="secondary" onClick={() => setModal({ kind: "form", goalId: null })}>
+            <Plus className="w-4 h-4" />
+            Nova meta
+          </Button>
+        }
+      />
+
+      {!data ? (
+        <ListSkeleton rows={4} />
+      ) : data.goals.length === 0 ? (
+        <div className="rounded-card border border-border bg-surface">
+          <EmptyState
+            icon={Target}
+            title="Nenhuma meta ainda"
+            description="Separe dinheiro para uma viagem, a faculdade ou uma emergência."
+            action={<Button onClick={() => setModal({ kind: "form", goalId: null })}>Criar meta</Button>}
+          />
         </div>
-
-
-        <Button
-          variant="primary"
-          onClick={() => {
-            setEditingGoal(null);
-            setIsGoalModalOpen(true);
-          }}
-          className="flex items-center gap-2 self-start sm:self-auto"
-        >
-          <Plus className="w-4 h-4" />
-          Nova Meta
-        </Button>
-      </header>
-
-      {/* Cards de Resumo */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <Card>
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs text-muted font-medium uppercase tracking-wider">
-                Total Guardado
-              </p>
-              <p className="text-2xl font-bold text-navy dark:text-naples tabular mt-1">
-                {isPrivacyMode ? "••••••" : formatCurrency(totalSavedCents)}
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-xl bg-navy/10 text-navy dark:bg-naples/20 dark:text-naples flex items-center justify-center">
-              <PiggyBank className="w-5 h-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs text-muted font-medium uppercase tracking-wider">
-                Objetivo Total
-              </p>
-              <p className="text-2xl font-bold text-foreground tabular mt-1">
-                {isPrivacyMode ? "••••••" : formatCurrency(totalTargetCents)}
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-xl bg-surface border border-border text-muted flex items-center justify-center">
-              <Target className="w-5 h-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs text-muted font-medium uppercase tracking-wider">
-                Progresso Geral
-              </p>
-              <p className="text-2xl font-bold text-foreground tabular mt-1">
-                {globalProgress}%
-              </p>
-            </div>
-            <div className="w-10 h-10 rounded-xl bg-surface border border-border text-muted flex items-center justify-center">
-              <TrendingUp className="w-5 h-5" />
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Grid de Metas */}
-      {isLoading ? (
-        <div className="py-16 text-center text-sm text-muted">
-          Carregando metas...
-        </div>
-      ) : goals.length === 0 ? (
-        <Card className="border-dashed">
-          <CardContent className="py-14 text-center space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-surface border border-border mx-auto flex items-center justify-center text-muted">
-              <Target className="w-6 h-6" />
-            </div>
-            <div className="max-w-sm mx-auto">
-              <h3 className="font-semibold text-foreground">Nenhuma meta criada</h3>
-              <p className="text-xs text-muted mt-1">
-                Comece definindo objetivos para suas economias: reserva de emergência, viagens, compras futuras ou investimentos.
-              </p>
-            </div>
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                setEditingGoal(null);
-                setIsGoalModalOpen(true);
-              }}
-            >
-              Criar Primeira Meta
-            </Button>
-          </CardContent>
-        </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {goals.map((goal) => {
-            const Icon = getGoalIcon(goal.icon);
-            const progressPct = calculatePercentage(
-              goal.savedCents,
-              goal.targetCents
-            );
-            const remainingCents = Math.max(0, goal.targetCents - goal.savedCents);
-
-            return (
-              <Card key={goal.id} className="relative group overflow-hidden">
-                <CardContent className="p-6 space-y-5">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div
-                        className="w-11 h-11 rounded-2xl flex items-center justify-center text-white shrink-0 shadow-sm"
-                        style={{ backgroundColor: goal.color }}
-                      >
-                        <Icon className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h3 className="font-semibold text-foreground text-base">
-                          {goal.name}
-                        </h3>
-                        {goal.targetDate && (
-                          <p className="text-xs text-muted flex items-center gap-1 mt-0.5">
-                            <Calendar className="w-3.5 h-3.5" />
-                            Prazo: {formatDate(goal.targetDate)}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className="text-lg font-bold tabular text-navy dark:text-naples">
-                        {progressPct}%
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingGoal(goal);
-                          setIsGoalModalOpen(true);
-                        }}
-                        className="p-1.5 text-muted hover:text-foreground rounded-lg hover:bg-surface transition-colors"
-                        title="Editar Meta"
-                      >
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <ProgressBar value={progressPct} size="md" color="accent" />
-                    <div className="flex items-center justify-between text-xs text-muted pt-1">
-                      <span>
-                        Guardado:{" "}
-                        <strong className="text-foreground">
-                          {isPrivacyMode
-                            ? "••••••"
-                            : formatCurrency(goal.savedCents)}
-                        </strong>
-                      </span>
-                      <span>
-                        Alvo:{" "}
-                        <strong className="text-foreground">
-                          {isPrivacyMode
-                            ? "••••••"
-                            : formatCurrency(goal.targetCents)}
-                        </strong>
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Rodapé do card: Ações rápidas */}
-                  <div className="pt-2 border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-muted">
-                        {remainingCents === 0 ? (
-                          <span className="text-emerald-500 font-semibold">
-                            🎉 Meta atingida!
-                          </span>
-                        ) : (
-                          `Faltam ${isPrivacyMode ? "••••••" : formatCurrency(remainingCents)}`
-                        )}
-                      </span>
-
-                      {goal.recommendedMonthlyCents && goal.recommendedMonthlyCents > 0 && remainingCents > 0 && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-powder bg-powder/15 border border-powder/30 px-2 py-0.5 rounded-full">
-                          💡 Guardar {formatCurrency(goal.recommendedMonthlyCents)}/mês
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="flex items-center gap-2 self-end sm:self-auto">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setDetailsGoal(goal)}
-                        className="text-xs h-8 px-2.5 flex items-center gap-1.5"
-                      >
-                        <History className="w-3.5 h-3.5" />
-                        Histórico ({goal.contributionsCount})
-                      </Button>
-
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          setContributeMode("deposit");
-                          setContributeGoal(goal);
-                        }}
-                        className="text-xs h-8 px-2.5 flex items-center gap-1.5"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        Aportar
-                      </Button>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            );
-          })}
-        </div>
+        <>
+          <HeroPanel>
+            <p className="text-sm text-powder">Guardado nas metas</p>
+            <p className="mt-1 text-4xl font-semibold tracking-tight tabular">
+              <MoneyText cents={data.savedCents} className="!text-inherit" />
+            </p>
+            <p className="mt-1 text-sm text-powder">
+              de <MoneyText cents={data.targetCents} className="!text-inherit" />
+            </p>
+          </HeroPanel>
+          <div className="grid grid-cols-[minmax(0,1fr)] md:grid-cols-2 gap-4 items-start">
+            {data.goals.map((goal) => (
+              <GoalCard key={goal.id} goal={goal} onOpen={setModal} />
+            ))}
+          </div>
+        </>
       )}
 
-      {/* Modais */}
       <GoalModal
-        isOpen={isGoalModalOpen}
-        onClose={() => {
-          setIsGoalModalOpen(false);
-          setEditingGoal(null);
-        }}
-        goalToEdit={editingGoal}
+        isOpen={modal?.kind === "form"}
+        onClose={() => setModal(null)}
+        goalToEdit={selectedGoal}
         onSuccess={loadData}
       />
-
+      {modal?.kind === "details" && selectedGoal && (
+        <GoalDetailsModal
+          goal={selectedGoal}
+          onClose={() => setModal(null)}
+          onContribute={(mode) => setModal({ kind: "contribute", goalId: selectedGoal.id, mode })}
+          onSuccess={loadData}
+        />
+      )}
       <ContributeGoalModal
-        isOpen={!!contributeGoal}
-        onClose={() => setContributeGoal(null)}
-        goal={contributeGoal}
-        initialMode={contributeMode}
-        onSuccess={loadData}
-      />
-
-      <GoalDetailsModal
-        isOpen={!!detailsGoal}
-        onClose={() => setDetailsGoal(null)}
-        goal={detailsGoal}
-        onOpenContribute={(mode = "deposit") => {
-          setContributeMode(mode);
-          if (detailsGoal) setContributeGoal(detailsGoal);
-        }}
+        goal={modal?.kind === "contribute" ? selectedGoal : null}
+        initialMode={modal?.kind === "contribute" ? modal.mode : undefined}
+        onClose={() => setModal(null)}
         onSuccess={loadData}
       />
     </div>
