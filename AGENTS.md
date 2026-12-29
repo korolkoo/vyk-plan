@@ -303,6 +303,13 @@ Decisões de regra (2026-10-22 e 2026-10-24):
 - Cada pessoa desconta do "livre" a sua parte, proporcional às próprias poupanças/investimentos (`getWeddingShareCents`).
 - As parcelas do casamento saem da reserva: parcela paga diminui a reserva e não muda o percentual garantido.
 
+### Avisos no celular (`lib/push.ts`, `lib/reminders.ts`, `utils/reminders.ts`)
+- `vercel.json` chama `/api/cron/avisos` às 8h de Brasília. A rota gera as previsões do mês antes, senão a conta do dia 1º não avisaria.
+- Um aviso por dia, juntando hoje e amanhã. A captura do Banrisul também avisa na hora.
+- Precisa da tabela `push_subscriptions` (`scripts/avisos.sql`) e de `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` e `CRON_SECRET`. Sem isso, o resto do app funciona igual.
+- Cada aparelho liga em Configurações. Sair da conta desliga. O iPhone exige o app na tela de início.
+- `web-push` 4 não tem exportação padrão: importar pelos nomes. Os tipos não acusam o erro.
+
 ### Banco de dados
 - **Nunca** testar no banco real. Só abrir o app já grava (previsões no calendário e em Finanças, faturas em Cartões).
 - Antes de publicar mudanças que gravam dados, criar uma branch de backup no Neon.
@@ -313,6 +320,12 @@ Decisões de regra (2026-10-22 e 2026-10-24):
 ---
 
 ## 10. Changelog
+
+- **2026-12-28** — Avisos no celular:
+  - **Contas a vencer**: aviso diário com contas, faturas e parcelas do casamento, mesmo com o app fechado. Liga em Configurações.
+  - **Lembrete da tela de início** agora inclui as faturas de cartão, que ficavam de fora.
+  - A tela de início não pede mais permissão de notificação sozinha ao abrir.
+  - **Banco**: tabela nova `push_subscriptions`. Nada muda nas que já existem.
 
 - **2026-12-28** — Conferência com a versão antiga e README:
   - Comparadas todas as telas antigas com as novas. Nenhuma função tinha saído, mas algumas informações sim, e voltaram: lista de cartões e metas

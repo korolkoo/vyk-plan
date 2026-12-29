@@ -2,16 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
-import {
-  transactions,
-  weddingInstallments,
-  weddingItems,
-} from "@/lib/db/schema";
+import { transactions } from "@/lib/db/schema";
 import { requireUser } from "@/lib/session";
 import { deleteTransactionAction } from "@/actions/transacoes";
 import { syncWeddingFundEntry } from "@/lib/transaction-links";
-import { addDaysToIsoDate, getLocalTodayDateString } from "@/utils/dates";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { getDueReminders } from "@/lib/reminders";
+import type { DueReminder } from "@/utils/reminders";
+import { and, desc, eq, isNull } from "drizzle-orm";
 
 export interface PendingAutoTransaction {
   id: string;
@@ -24,22 +21,6 @@ export interface PendingAutoTransaction {
   suggestedCategoryId?: string | null;
   suggestedCategoryName?: string | null;
   createdAt: string;
-}
-
-export interface DueReminder {
-  id: string;
-  title: string;
-  amountCents?: number;
-  dueDate: string;
-  isToday: boolean;
-  isTomorrow: boolean;
-  isWedding: boolean;
-}
-
-export interface RemindersSummary {
-  reminders: DueReminder[];
-  totalTodayCents: number;
-  totalTomorrowCents: number;
 }
 
 /**
@@ -139,93 +120,8 @@ export async function dismissAutoTransactionAction(transactionId: string) {
   return deleteTransactionAction(transactionId);
 }
 
-/**
- * Busca lembretes de contas e faturas a vencer HOJE e AMANHÃ:
- * - Contas pendentes do usuário
- * - Faturas de cartão com vencimento hoje ou amanhã
- * - Parcelas do Casamento (alerta compartilhado para Yuri e Vithória)
- */
-export async function getDueRemindersAction(): Promise<RemindersSummary> {
+/** O que vence hoje e amanhã: contas, faturas de cartão e parcelas do casamento. */
+export async function getDueRemindersAction(): Promise<DueReminder[]> {
   const user = await requireUser();
-
-  const todayIso = getLocalTodayDateString();
-  const tomorrowIso = addDaysToIsoDate(todayIso, 1);
-
-  const reminders: DueReminder[] = [];
-  let totalTodayCents = 0;
-  let totalTomorrowCents = 0;
-
-  // 1. Contas pendentes do usuário para hoje e amanhã
-  const pendingTxs = await db
-    .select()
-    .from(transactions)
-    .where(
-      and(
-        eq(transactions.userId, user.id),
-        eq(transactions.status, "pending"),
-        inArray(transactions.date, [todayIso, tomorrowIso])
-      )
-    );
-
-  for (const tx of pendingTxs) {
-    if (tx.type === "expense") {
-      const isToday = tx.date === todayIso;
-      const isTomorrow = tx.date === tomorrowIso;
-
-      if (isToday) totalTodayCents += tx.amountCents;
-      if (isTomorrow) totalTomorrowCents += tx.amountCents;
-
-      reminders.push({
-        id: tx.id,
-        title: tx.description,
-        amountCents: tx.amountCents,
-        dueDate: tx.date,
-        isToday,
-        isTomorrow,
-        isWedding: false,
-      });
-    }
-  }
-
-  // 2. Parcelas do Casamento (Compartilhadas para os dois noivos!)
-  const weddingInsts = await db
-    .select({
-      id: weddingInstallments.id,
-      amountCents: weddingInstallments.amountCents,
-      dueDate: weddingInstallments.dueDate,
-      itemName: weddingItems.name,
-    })
-    .from(weddingInstallments)
-    .innerJoin(weddingItems, eq(weddingInstallments.itemId, weddingItems.id))
-    .where(
-      and(
-        isNull(weddingInstallments.paidAt),
-        inArray(weddingInstallments.dueDate, [todayIso, tomorrowIso])
-      )
-    );
-
-  for (const inst of weddingInsts) {
-    const isToday = inst.dueDate === todayIso;
-    const isTomorrow = inst.dueDate === tomorrowIso;
-
-    if (isToday) totalTodayCents += inst.amountCents;
-    if (isTomorrow) totalTomorrowCents += inst.amountCents;
-
-    reminders.push({
-      id: inst.id,
-      title: `💍 Casamento: ${inst.itemName}`,
-      amountCents: inst.amountCents,
-      dueDate: inst.dueDate,
-      isToday,
-      isTomorrow,
-      isWedding: true,
-    });
-  }
-
-  return {
-    reminders,
-    totalTodayCents,
-    totalTomorrowCents,
-  };
+  return getDueReminders(user.id);
 }
-

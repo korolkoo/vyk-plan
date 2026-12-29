@@ -8,6 +8,8 @@ export async function proxy(request: NextRequest) {
     pathname.startsWith("/login") ||
     pathname.startsWith("/api/auth") ||
     pathname.startsWith("/api/webhook") ||
+    pathname.startsWith("/api/cron") ||
+    pathname === "/sw.js" ||
     pathname.startsWith("/manifest") ||
     pathname.endsWith(".webmanifest");
 

@@ -4,10 +4,10 @@ import { revalidatePath } from "next/cache";
 import { db } from "@/lib/db";
 import { recurrences, transactions } from "@/lib/db/schema";
 import { requireUser } from "@/lib/session";
-import { and, asc, eq, like } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import type { Recurrence, RecurrenceFrequency, TransactionType } from "@/types/types";
-import { addDaysToIsoDate, getLocalCurrentMonthString } from "@/utils/dates";
-import { getForecastForMonth, joinExemptMonths, parseExemptMonths } from "@/utils/recurrences";
+import { generateForecasts } from "@/lib/forecasts";
+import { joinExemptMonths, parseExemptMonths } from "@/utils/recurrences";
 
 /**
  * Busca todas as regras de recorrência do usuário logado.
@@ -221,87 +221,16 @@ export async function deleteRecurrenceAction(id: string) {
 }
 
 
-/**
- * Gera transações previstas (isForecast = true, status = 'pending') para o mês
- * especificado (YYYY-MM) com base nas recorrências ativas que ainda não tenham
- * um lançamento gerado naquele mês.
- */
+/** Gera as previsões do mês (YYYY-MM) para o usuário logado. */
 export async function generateForecastsAction(month: string) {
   const user = await requireUser();
+  const count = await generateForecasts(user.id, month);
 
-  const userRecurrences = await db
-    .select()
-    .from(recurrences)
-    .where(and(eq(recurrences.userId, user.id), eq(recurrences.active, true)));
-
-  // Navegar por meses antigos não deve criar contas atrasadas que nunca existiram no app
-  const previousMonth = addDaysToIsoDate(`${getLocalCurrentMonthString()}-01`, -1).slice(0, 7);
-  if (month < previousMonth) return { success: true, count: 0 };
-
-  let generatedCount = 0;
-
-  for (const rec of userRecurrences) {
-    const forecast = getForecastForMonth(rec, month);
-    if (!forecast) continue;
-
-    // Verifica se já existe um lançamento desta recorrência no mês
-    const [existing] = await db
-      .select()
-      .from(transactions)
-      .where(
-        and(
-          eq(transactions.userId, user.id),
-          eq(transactions.recurrenceId, rec.id),
-          like(transactions.date, `${month}%`)
-        )
-      )
-      .limit(1);
-
-    if (existing) {
-      // Só atualiza previsões que não foram ajustadas à mão nem pagas
-      if (
-        existing.isForecast &&
-        existing.status === "pending" &&
-        (existing.amountCents !== forecast.amountCents ||
-          existing.description !== forecast.description)
-      ) {
-        await db
-          .update(transactions)
-          .set({ amountCents: forecast.amountCents, description: forecast.description })
-          .where(eq(transactions.id, existing.id));
-        generatedCount++;
-      }
-      continue;
-    }
-
-    // O id previsível impede previsões duplicadas quando duas telas carregam juntas
-    const inserted = await db
-      .insert(transactions)
-      .values({
-        id: `tx_fc_${rec.id}_${month}`,
-        userId: user.id,
-        type: rec.type,
-        amountCents: forecast.amountCents,
-        description: forecast.description,
-        date: forecast.date,
-        status: "pending",
-        isForecast: true,
-        categoryId: rec.categoryId,
-        bankAccountId: rec.bankAccountId,
-        recurrenceId: rec.id,
-        source: "manual",
-      })
-      .onConflictDoNothing()
-      .returning({ id: transactions.id });
-
-    generatedCount += inserted.length;
-  }
-
-  if (generatedCount > 0) {
+  if (count > 0) {
     revalidatePath("/financas");
     revalidatePath("/calendario");
     revalidatePath("/");
   }
 
-  return { success: true, count: generatedCount };
+  return { success: true, count };
 }

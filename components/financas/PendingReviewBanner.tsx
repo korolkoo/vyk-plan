@@ -9,17 +9,16 @@ import { CategoryIcon } from "@/components/ui/CategoryIcon";
 import { Chip, ChipRow } from "@/components/ui/Chip";
 import { MoneyText } from "@/components/ui/MoneyText";
 import { Section } from "@/components/ui/PageHeader";
-import { formatCurrency } from "@/utils/format";
 import {
   getPendingAutoTransactionsAction,
   confirmAutoTransactionCategoryAction,
   dismissAutoTransactionAction,
   getDueRemindersAction,
   type PendingAutoTransaction,
-  type DueReminder,
 } from "@/actions/automacao";
 import { getCategoriesAction } from "@/actions/categorias";
 import type { Category } from "@/types/types";
+import type { DueReminder } from "@/utils/reminders";
 
 interface PendingReviewBannerProps {
   onUpdated?: () => void;
@@ -32,44 +31,16 @@ export function PendingReviewBanner({ onUpdated }: PendingReviewBannerProps) {
   const [activeSelectTxId, setActiveSelectTxId] = useState<string | null>(null);
   const [isProcessingId, setIsProcessingId] = useState<string | null>(null);
 
-  // Solicita permissão para notificações nativas do navegador / PWA se suportado
-  useEffect(() => {
-    if (typeof window !== "undefined" && "Notification" in window) {
-      if (Notification.permission === "default") {
-        Notification.requestPermission().catch(() => {});
-      }
-    }
-  }, []);
-
   const loadData = useCallback(async () => {
     try {
-      const [txs, remindersData, cats] = await Promise.all([
+      const [txs, reminders, cats] = await Promise.all([
         getPendingAutoTransactionsAction(),
         getDueRemindersAction(),
         getCategoriesAction(),
       ]);
       setPendingTxs(txs);
-      setDueReminders(remindersData.reminders);
+      setDueReminders(reminders);
       setCategories(cats);
-
-      // Dispara notificação nativa se houver pendências e permissão concedida
-      if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
-        if (txs.length > 0) {
-          const first = txs[0];
-          new Notification("vyk: nova movimentação", {
-            body: `${first.establishment || first.description} - ${formatCurrency(first.amountCents)}. Toque para escolher a categoria.`,
-            icon: "/icon-192.png",
-          });
-        } else if (remindersData.reminders.length > 0) {
-          const today = remindersData.reminders.filter((r) => r.isToday);
-          if (today.length > 0) {
-            new Notification("vyk: conta vence hoje", {
-              body: `${today.length === 1 ? "1 conta vence" : `${today.length} contas vencem`} hoje`,
-              icon: "/icon-192.png",
-            });
-          }
-        }
-      }
     } catch (e) {
       console.error("Erro ao carregar notificações pendentes:", e);
     }

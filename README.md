@@ -101,6 +101,7 @@ vyk-plan/
 ├── scripts/      Tarefas avulsas, como criar os dois usuários
 ├── public/       Ícones do app
 ├── docs/         Imagens deste documento
+├── vercel.json   A hora dos avisos diários
 ├── proxy.ts      O porteiro: manda para o login quem não entrou
 └── AGENTS.md     Regras e histórico do projeto, para quem for mexer no código
 ```
@@ -119,6 +120,7 @@ O banco é um conjunto de **tabelas**, parecidas com abas de uma planilha. Cada 
 | `recurrences` | Regras das contas fixas e do salário |
 | `goals`, `goal_contributions` | Metas e cada valor guardado ou retirado |
 | `salary_records` | Histórico de cargos e salários |
+| `push_subscriptions` | Aparelhos que recebem avisos |
 | `wedding_settings`, `wedding_items`, `wedding_installments`, `wedding_fund_entries` | Data, fornecedores, parcelas e dinheiro do casamento |
 | `company_settings`, `company_cost_items`, `company_fund_entries` | Data, custos e dinheiro da empresa |
 
@@ -182,6 +184,9 @@ erDiagram
 | **Variável de ambiente** | Uma configuração guardada fora do código, como a chave do banco |
 | **Webhook** | Um endereço que recebe avisos de outro programa. Aqui, as notificações do Banrisul |
 | **Sessão** | O que mantém você conectado. Dura até 30 dias sem uso |
+| **Notificação push** | Um aviso que chega mesmo com o app fechado |
+| **Cron** | Uma tarefa com hora marcada. Aqui, os avisos das 8h |
+| **Service worker** | Um pequeno programa que fica no aparelho para receber os avisos. Fica em `public/sw.js` |
 | **PWA** | Um site que pode ser instalado no celular como aplicativo |
 | **Mock** | Dado inventado, para testar sem usar o verdadeiro |
 
@@ -212,6 +217,8 @@ NOTIFICATION_WEBHOOK_SECRET="outro texto longo e aleatório"
 | `BETTER_AUTH_SECRET` | Protege o login |
 | `BETTER_AUTH_URL` | Endereço em que o app está aberto |
 | `NOTIFICATION_WEBHOOK_SECRET` | Chave que o celular envia junto com a notificação do banco |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | Provam que o aviso veio deste app. Opcionais no computador |
+| `CRON_SECRET` | Senha da agenda diária. Só a Vercel precisa |
 
 **3. Abra o app** e entre em <http://localhost:3000>
 
@@ -227,14 +234,34 @@ npm run dev
 | `npm test` | Confere se os cálculos estão certos. Não usa o banco |
 | `npm run lint` | Procura erros comuns no código |
 | `npm run build` | Prepara a versão que vai ao ar |
+| `npm run avisos:chaves` | Cria as chaves dos avisos e mostra na tela. Não grava nada |
 
 ### Colocar no ar
 
 A Vercel publica sozinha o que chega na branch `main`. As mesmas variáveis do passo 2 ficam cadastradas lá, com o endereço do banco verdadeiro. Antes de publicar, crie uma branch de backup no Neon.
 
+## Avisos no celular
+
+Todo dia, por volta das 8h, o app avisa o que vence hoje e amanhã: contas, faturas de cartão e parcelas do casamento. Chega mesmo com o app fechado. Cada pessoa recebe só as contas dela, e as parcelas do casamento vão para os dois.
+
+Para ligar, abra **Configurações → Avisos** em cada aparelho. No iPhone, o app precisa estar na tela de início.
+
+```mermaid
+flowchart LR
+    A["Agenda da Vercel<br/>todo dia às 8h"] --> B["Servidor<br/>vê o que vence"]
+    B --> C["Google ou Apple<br/>entregam a mensagem"]
+    C --> D["Celular<br/>mostra o aviso"]
+```
+
+**Para funcionar no ar, uma única vez:**
+
+1. No Neon, abra o SQL Editor na branch certa e rode o conteúdo de `scripts/avisos.sql`. Ele só cria uma tabela nova.
+2. Rode `npm run avisos:chaves` e cadastre as três linhas na Vercel, em Environment Variables.
+3. Publique o app.
+
 ## Captura das notificações do Banrisul
 
-No Android, um app como o MacroDroid lê a notificação do banco e envia o texto para o vyk. O lançamento aparece na tela de início, e basta escolher a categoria. O envio só é aceito com a chave secreta.
+No Android, um app como o MacroDroid lê a notificação do banco e envia o texto para o vyk. O lançamento aparece na tela de início, e basta escolher a categoria. Quem ligou os avisos também é avisado na hora. O envio só é aceito com a chave secreta.
 
 ## Cores
 

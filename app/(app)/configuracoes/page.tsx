@@ -6,6 +6,7 @@ import toast from "react-hot-toast";
 import { LogOut, Plus, Trash2 } from "lucide-react";
 import { deleteCategoryAction, getCategoriesAction } from "@/actions/categorias";
 import { CategoryModal } from "@/components/configuracoes/CategoryModal";
+import { PushSwitch } from "@/components/configuracoes/PushSwitch";
 import { useLogout } from "@/components/layout/useLogout";
 import { Button } from "@/components/ui/Button";
 import { CategoryIcon } from "@/components/ui/CategoryIcon";
@@ -82,6 +83,12 @@ export default function ConfiguracoesPage() {
             checked={isClient && isPrivate}
             onChange={togglePrivacy}
           />
+        </div>
+      </Section>
+
+      <Section title="Avisos">
+        <div className="rounded-card border border-border bg-surface p-4">
+          <PushSwitch />
         </div>
       </Section>
 

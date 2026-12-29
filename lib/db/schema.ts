@@ -216,6 +216,17 @@ export const salaryRecords = pgTable("salary_records", {
   notes: text("notes"),
 });
 
+/** Aparelhos que recebem avisos. Cada linha é um navegador ou app instalado. */
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  endpoint: text("endpoint").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
 /* =========================================================
    3. AMBIENTE COMPARTILHADO — CASAMENTO
    ========================================================= */

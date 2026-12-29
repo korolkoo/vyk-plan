@@ -15,6 +15,8 @@ import { parseMoneyToCents } from "@/utils/money";
 import { getLocalTodayDateString } from "@/utils/dates";
 import { findUserByParam } from "@/utils/users";
 import { ensureInvoice, syncInvoiceStatus } from "@/lib/invoices";
+import { sendPushToUser } from "@/lib/push";
+import { formatCurrency } from "@/utils/format";
 import { and, desc, eq, gte, ilike, isNotNull, like, or } from "drizzle-orm";
 
 const DEFAULT_SECRET = process.env.NOTIFICATION_WEBHOOK_SECRET || "vyk_secret_notification";
@@ -307,6 +309,14 @@ export async function POST(request: NextRequest) {
     revalidatePath("/");
     revalidatePath("/financas");
     revalidatePath("/calendario");
+
+    // O lançamento já está salvo: se o aviso falhar, a captura continua valendo
+    await sendPushToUser(targetUser.id, {
+      title: `${parsed.establishment || parsed.description}, ${formatCurrency(parsed.amountCents)}`,
+      body: suggestedCategory ? `Foi ${suggestedCategory.name}? Toque para confirmar.` : "Toque para escolher a categoria.",
+      url: "/",
+      tag: txId,
+    }).catch((err: unknown) => console.error("Aviso da captura não enviado:", err));
 
     return NextResponse.json({
       success: true,

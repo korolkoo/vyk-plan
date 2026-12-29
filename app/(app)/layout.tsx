@@ -6,10 +6,15 @@ import { BottomNav } from "@/components/layout/BottomNav";
 import { Fab } from "@/components/layout/Fab";
 import { notifyDataChanged } from "@/store/useDataRefresh";
 import { useQuickAdd } from "@/store/useQuickAdd";
+import { syncPush } from "@/utils/push-client";
 import { QuickTransactionModal } from "@/components/financas/QuickTransactionModal";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
   const quickAdd = useQuickAdd();
+
+  React.useEffect(() => {
+    void syncPush();
+  }, []);
 
   return (
     <div className="min-h-screen flex bg-background text-foreground">
