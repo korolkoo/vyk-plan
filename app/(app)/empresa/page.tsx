@@ -100,6 +100,7 @@ function CompanyContent() {
 
   const { settings, reserveCents, costItems, fundEntries } = data;
   const progress = calculatePercentage(reserveCents, settings.targetCapitalCents);
+  const missingCents = settings.targetCapitalCents - reserveCents;
 
   return (
     <div className="space-y-5">
@@ -132,6 +133,11 @@ function CompanyContent() {
             </div>
             <p className="mt-2 text-sm text-powder">
               {progress}% de <MoneyText cents={settings.targetCapitalCents} className="!text-inherit" />
+              {missingCents > 0 && (
+                <>
+                  , faltam <MoneyText cents={missingCents} className="!text-inherit" />
+                </>
+              )}
             </p>
             {settings.targetLaunchDate && data.daysRemaining > 0 && (
               <p className="mt-3 text-sm">

@@ -11,7 +11,7 @@ import { TransactionSheet } from "@/components/financas/TransactionSheet";
 import { Button } from "@/components/ui/Button";
 import { EmptyState, ListSkeleton } from "@/components/ui/EmptyState";
 import { EntryList, EntryRow } from "@/components/ui/EntryRow";
-import { HeroPanel } from "@/components/ui/HeroPanel";
+import { HeroPanel, StatRow } from "@/components/ui/HeroPanel";
 import { MoneyText } from "@/components/ui/MoneyText";
 import { PageHeader, Section } from "@/components/ui/PageHeader";
 import { useOnDataRefresh } from "@/store/useDataRefresh";
@@ -167,6 +167,13 @@ function CardInvoicesContent() {
               </Button>
             )}
           </HeroPanel>
+          <StatRow
+            items={[
+              { label: "Total", value: <MoneyText cents={invoice.totalCents} /> },
+              { label: invoice.closingDate < today ? "Fechou" : "Fecha", value: shortDate(invoice.closingDate) },
+              { label: invoice.dueDate < today ? "Venceu" : "Vence", value: shortDate(invoice.dueDate) },
+            ]}
+          />
 
           <Section title="Compras">
             {!purchases ? (

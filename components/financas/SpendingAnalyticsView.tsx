@@ -8,6 +8,9 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -16,7 +19,7 @@ import {
 } from "recharts";
 import { ChartNoAxesColumn } from "lucide-react";
 import { getSpendingAnalyticsAction, type SpendingAnalytics } from "@/actions/relatorios";
-import { CategoryIcon } from "@/components/ui/CategoryIcon";
+import { CategoryIcon, softenColor } from "@/components/ui/CategoryIcon";
 import { EmptyState, ListSkeleton } from "@/components/ui/EmptyState";
 import { StatRow } from "@/components/ui/HeroPanel";
 import { MoneyText } from "@/components/ui/MoneyText";
@@ -57,6 +60,49 @@ function ChartTooltip({ title, rows }: { title: string; rows: { label: string; c
           <span className="font-medium tabular">{formatCurrency(row.cents)}</span>
         </p>
       ))}
+    </div>
+  );
+}
+
+/** Pizza dos gastos por categoria. A lista logo abaixo repete nomes e valores. */
+function CategoryPie({ items }: { items: SpendingAnalytics["categoryBreakdown"] }) {
+  return (
+    <div className="h-52" role="img" aria-label="Gráfico de pizza dos gastos por categoria">
+      <ResponsiveContainer width="100%" height="100%">
+        <PieChart>
+          <Pie
+            data={items}
+            dataKey="totalCents"
+            nameKey="categoryName"
+            innerRadius="58%"
+            outerRadius="92%"
+            stroke="var(--background)"
+            strokeWidth={2}
+          >
+            {items.map((item) => (
+              <Cell key={item.categoryId} fill={softenColor(item.categoryColor)} />
+            ))}
+          </Pie>
+          <Tooltip
+            content={({ active, payload }) => {
+              if (!active || !payload?.length) return null;
+              const item = payload[0].payload as (typeof items)[number];
+              return (
+                <div className="px-3 py-2.5 rounded-xl bg-background border border-border text-xs space-y-1">
+                  <p className="font-semibold">{item.categoryName}</p>
+                  <p className="text-sm font-semibold">
+                    <MoneyText cents={item.totalCents} />
+                  </p>
+                  <p className="text-muted">
+                    {item.percentage}% do total, {item.transactionCount}{" "}
+                    {item.transactionCount === 1 ? "lançamento" : "lançamentos"}
+                  </p>
+                </div>
+              );
+            }}
+          />
+        </PieChart>
+      </ResponsiveContainer>
     </div>
   );
 }
@@ -156,15 +202,18 @@ export function SpendingAnalyticsView({ month }: { month: string }) {
               <EmptyState icon={ChartNoAxesColumn} title="Nenhum gasto neste mês" />
             </div>
           ) : (
-            <RankedBars
-              items={categoryBreakdown.map((c) => ({
-                key: c.categoryId,
-                name: c.categoryName,
-                cents: c.totalCents,
-                percentage: c.percentage,
-                icon: <CategoryIcon icon={c.categoryIcon} color={c.categoryColor} />,
-              }))}
-            />
+            <>
+              <CategoryPie items={categoryBreakdown} />
+              <RankedBars
+                items={categoryBreakdown.map((c) => ({
+                  key: c.categoryId,
+                  name: c.categoryName,
+                  cents: c.totalCents,
+                  percentage: c.percentage,
+                  icon: <CategoryIcon icon={c.categoryIcon} color={c.categoryColor} />,
+                }))}
+              />
+            </>
           )}
         </Section>
 
@@ -236,7 +285,28 @@ export function SpendingAnalyticsView({ month }: { month: string }) {
               >
                 <MoneyText cents={summary.finalBalanceCents} />
               </span>
+              Hoje você tem <MoneyText cents={projection.currentBalanceCents} />.
             </p>
+            <dl className="space-y-2 text-sm">
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">Vai entrar</dt>
+                <dd className="font-medium tabular text-income">
+                  <MoneyText cents={summary.totalIncomeCents} className="!text-inherit" />
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">Vai sair</dt>
+                <dd className="font-medium tabular">
+                  <MoneyText cents={summary.totalExpenseCents} className="!text-inherit" />
+                </dd>
+              </div>
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted">{summary.totalNetCents >= 0 ? "Vai sobrar" : "Vai faltar"}</dt>
+                <dd className={`font-medium tabular ${summary.totalNetCents >= 0 ? "text-income" : "text-expense"}`}>
+                  <MoneyText cents={Math.abs(summary.totalNetCents)} className="!text-inherit" />
+                </dd>
+              </div>
+            </dl>
             <div className="h-48">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={points} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>

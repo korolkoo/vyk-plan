@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-label="vyk">
+  <rect width="1200" height="360" rx="20" fill="#173B64"/>
+  <path transform="translate(399 90) scale(.44176) translate(-56 -352)" fill="#FFFAA4" d="M56 352H126Q152 353 162 379L189 459L146 553ZM281 352H353L259 556Q249 578 225 579H152L247 376Q258 353 281 352ZM368 352H438Q464 353 474 379L501 459L458 553ZM593 352H664L527 650Q517 670 493 671H420L559 376Q570 353 593 352ZM680 352H737Q760 354 763 380V548Q760 577 737 579L680 580ZM868 352H966L859 468L966 580H868Q855 579 842 569L781 501Q758 467 776 443L842 367Q855 354 868 352Z"/>
+  <g transform="translate(486 282)">
+    <rect width="52" height="8" rx="4" fill="#F6F9FE"/>
+    <rect x="59" width="52" height="8" rx="4" fill="#A3C5EB"/>
+    <rect x="118" width="52" height="8" rx="4" fill="#FEDE6F"/>
+    <rect x="177" width="52" height="8" rx="4" fill="#FFFAA4"/>
+  </g>
+</svg>

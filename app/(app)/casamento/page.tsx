@@ -308,6 +308,12 @@ function WeddingContent() {
             </div>
           ) : (
             <div className="space-y-3">
+              {data.committedCents > 0 && (
+                <p className="text-sm text-muted">
+                  Somam <MoneyText cents={data.committedCents} className="font-medium text-foreground" />, contando os que
+                  estão em orçamento
+                </p>
+              )}
               {items.map((item) => (
                 <SupplierRow
                   key={item.id}

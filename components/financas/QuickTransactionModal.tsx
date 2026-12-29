@@ -213,7 +213,7 @@ function QuickTransactionForm({ onClose, onSuccess, initialDate }: Omit<QuickTra
           bankAccountId: activeSourceId,
           transferToAccountId: type === "transfer" ? activeDestinationId : null,
           linkedGoalId: type === "expense" ? goalId || null : null,
-          status: type === "transfer" || isPaid ? "paid" : "pending",
+          status: (type === "transfer" ? date <= today : isPaid) ? "paid" : "pending",
           isForecast: false,
         });
       }
@@ -302,6 +302,9 @@ function QuickTransactionForm({ onClose, onSuccess, initialDate }: Omit<QuickTra
                 ))}
               </div>
             )}
+            {category?.systemKey === "wedding" && (
+              <p className="text-xs text-muted">Também entra na reserva do casamento.</p>
+            )}
           </fieldset>
         )}
 
@@ -377,6 +380,9 @@ function QuickTransactionForm({ onClose, onSuccess, initialDate }: Omit<QuickTra
                 </Chip>
               ))}
             </ChipRow>
+            {date > today && (
+              <p className="text-xs text-muted">Fica pendente. Marque como feita em Finanças quando transferir.</p>
+            )}
           </fieldset>
         )}
 

@@ -38,18 +38,28 @@ function AvailabilityHero({ availability }: { availability: DashboardData["avail
       cents: availability.goalsReserveCents,
       percentage: availability.goalsPercentage,
       color: "bg-powder",
+      details: availability.goalsList.map((g) => ({ name: g.name, cents: g.currentCents, href: "/metas" })),
     },
     {
       label: "Sua parte do casamento",
       cents: availability.weddingReserveCents,
       percentage: availability.weddingPercentage,
       color: "bg-naples",
+      details: [],
     },
     {
       label: "Faturas e contas a pagar",
       cents: availability.openInvoicesCents + availability.pendingExpensesCents,
       percentage: availability.obligationsPercentage,
       color: "bg-[#f2918b]",
+      details: [
+        ...availability.cardsInvoicesList.map((c) => ({
+          name: c.name,
+          cents: c.openInvoiceCents,
+          href: `/cartoes/${c.id}`,
+        })),
+        { name: "Contas pendentes", cents: availability.pendingExpensesCents, href: "/financas" },
+      ],
     },
   ].filter((item) => item.cents > 0);
 
@@ -82,14 +92,31 @@ function AvailabilityHero({ availability }: { availability: DashboardData["avail
             </dd>
           </div>
           {deductions.map((item) => (
-            <div key={item.label} className="flex justify-between gap-3">
+            <div key={item.label}>
               <dt className="flex items-center gap-2">
                 <span className={`w-2 h-2 rounded-full ${item.color}`} aria-hidden="true" />
-                {item.label}
+                <span className="flex-1">
+                  {item.label} <span className="text-powder">({item.percentage}%)</span>
+                </span>
+                <span className="tabular">
+                  <MoneyText cents={item.cents} prefix="- " className="!text-inherit" />
+                </span>
               </dt>
-              <dd className="tabular">
-                <MoneyText cents={item.cents} prefix="- " className="!text-inherit" />
-              </dd>
+              {item.details
+                .filter((detail) => detail.cents > 0)
+                .map((detail) => (
+                  <dd key={`${detail.href}-${detail.name}`} className="pl-4">
+                    <Link
+                      href={detail.href}
+                      className="min-h-9 flex items-center justify-between gap-3 text-powder hover:text-aurora"
+                    >
+                      <span className="truncate">{detail.name}</span>
+                      <span className="tabular">
+                        <MoneyText cents={detail.cents} className="!text-inherit" />
+                      </span>
+                    </Link>
+                  </dd>
+                ))}
             </div>
           ))}
         </dl>
@@ -248,6 +275,11 @@ function DashboardContent() {
               <ProgressBar value={wedding.progressPercentage} size="sm" className="mt-3" />
               <span className="block mt-3 text-sm text-muted">
                 <MoneyText cents={wedding.reserveCents} className="font-medium text-foreground" /> guardados pelos dois
+                {wedding.committedCents > 0 && (
+                  <>
+                    . Os fornecedores somam <MoneyText cents={wedding.committedCents} />.
+                  </>
+                )}
               </span>
             </Link>
           </Section>

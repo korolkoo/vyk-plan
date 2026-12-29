@@ -146,7 +146,8 @@ export default function MetasPage() {
               <MoneyText cents={data.savedCents} className="!text-inherit" />
             </p>
             <p className="mt-1 text-sm text-powder">
-              de <MoneyText cents={data.targetCents} className="!text-inherit" />
+              {calculatePercentage(data.savedCents, data.targetCents)}% de{" "}
+              <MoneyText cents={data.targetCents} className="!text-inherit" />
             </p>
           </HeroPanel>
           <div className="grid grid-cols-[minmax(0,1fr)] md:grid-cols-2 gap-4 items-start">

@@ -284,6 +284,7 @@ Decisões de regra (2026-10-22 e 2026-10-24):
 - **"Falta pagar"** difere por tela e isso está escrito nela: o Início soma as faturas dos cartões; o Calendário soma as parcelas do casamento.
 
 ### Histórico (`utils/history.ts`, `actions/historico.ts`)
+- Transferência com data futura fica pendente e é marcada como feita em Finanças.
 - Transferência é uma linha só ("De X para Y"). Com uma conta escolhida, vira entrada ou saída e cada dia mostra o saldo, para comparar com o app do banco.
 - Compra no cartão não aparece no extrato da conta: o que sai da conta é o pagamento da fatura.
 - Vai até hoje; o filtro "Pendentes" inclui o que ainda vai vencer.
@@ -312,6 +313,12 @@ Decisões de regra (2026-10-22 e 2026-10-24):
 ---
 
 ## 10. Changelog
+
+- **2026-12-28** — Conferência com a versão antiga e README:
+  - Comparadas todas as telas antigas com as novas. Nenhuma função tinha saído, mas algumas informações sim, e voltaram: lista de cartões e metas
+    no "Livre para gastar", limite somado dos cartões, datas da fatura, pizza de categorias, totais da previsão, "Previsto", totais do casamento e da empresa.
+  - **Transferência com data futura** entrava no saldo na hora. Agora fica pendente até ser marcada como feita.
+  - **README** reescrito em português simples, com logo, telas (dados inventados, em `docs/`) e glossário.
 
 - **2026-12-28** — Nova interface e histórico detalhado:
   - **Todas as telas e formulários** refeitos com as mesmas peças, logo nova e cores da marca. Calendário com totais do mês, toque no dia e gesto para trocar de mês.

@@ -134,11 +134,12 @@ function FinancasContent() {
     const account = data?.accounts.find((a) => a.id === tx.bankAccountId)?.name;
     if (tx.type === "transfer") {
       const destination = data?.accounts.find((a) => a.id === tx.transferToAccountId)?.name;
-      return [account, destination].filter(Boolean).join(" para ") || "Transferência";
+      const route = [account, destination].filter(Boolean).join(" para ") || "Transferência";
+      return tx.status === "pending" ? `Pendente · ${route}` : route;
     }
     const isLate = tx.status === "pending" && tx.date < today;
     return [
-      isLate && "Atrasado",
+      isLate ? "Atrasado" : tx.isForecast && "Previsto",
       isInvoicePayment(tx)
         ? "Pagamento de fatura"
         : (data?.categories.find((c) => c.id === tx.categoryId)?.name ?? "Sem categoria"),
@@ -167,7 +168,7 @@ function FinancasContent() {
         setWithoutAccount(tx);
         return;
       }
-      const doneText = tx.type === "income" ? "recebido" : "pago";
+      const doneText = { income: "recebido", expense: "pago", transfer: "feita" }[tx.type];
       toast.success(`${tx.description}: ${nextStatus === "paid" ? doneText : "voltou a ficar pendente"}`);
       await loadData();
     } catch (err: unknown) {
@@ -286,7 +287,7 @@ function FinancasContent() {
                         isPaid={tx.status === "paid"}
                         icon={tx.type === "transfer" ? ArrowLeftRight : CreditCard}
                         onToggle={
-                          tx.type === "transfer" || isCardPurchase(tx) ? undefined : () => handleToggle(tx)
+                          isCardPurchase(tx) ? undefined : () => handleToggle(tx)
                         }
                         onOpen={() => setEditing(tx)}
                       />

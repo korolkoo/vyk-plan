@@ -9,7 +9,7 @@ import { CreditCardModal } from "@/components/cartoes/CreditCardModal";
 import { Button } from "@/components/ui/Button";
 import { ConfirmModal } from "@/components/ui/ConfirmModal";
 import { EmptyState, ListSkeleton } from "@/components/ui/EmptyState";
-import { HeroPanel } from "@/components/ui/HeroPanel";
+import { HeroPanel, StatRow } from "@/components/ui/HeroPanel";
 import { MoneyText } from "@/components/ui/MoneyText";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ProgressBar } from "@/components/ui/ProgressBar";
@@ -81,6 +81,8 @@ export default function CartoesPage() {
   const [cards, setCards] = useState<CreditCardWithDetails[] | null>(null);
   const [modal, setModal] = useState<{ card: CreditCardWithDetails | null } | null>(null);
   const [cardToDelete, setCardToDelete] = useState<CreditCardWithDetails | null>(null);
+  const sumLimits = (field: "limitCents" | "usedLimitCents" | "availableLimitCents") =>
+    (cards ?? []).reduce((sum, card) => sum + card[field], 0);
 
   const loadCards = useCallback(async () => {
     try {
@@ -140,6 +142,15 @@ export default function CartoesPage() {
                 <MoneyText cents={cards.reduce((sum, c) => sum + c.dueCents, 0)} className="!text-inherit" />
               </p>
             </HeroPanel>
+          )}
+          {cards.length > 1 && (
+            <StatRow
+              items={[
+                { label: "Limite total", value: <MoneyText cents={sumLimits("limitCents")} /> },
+                { label: "Usado", value: <MoneyText cents={sumLimits("usedLimitCents")} /> },
+                { label: "Livre", value: <MoneyText cents={sumLimits("availableLimitCents")} />, tone: "income" },
+              ]}
+            />
           )}
           <div className="grid grid-cols-[minmax(0,1fr)] md:grid-cols-2 gap-4 items-start">
             {cards.map((card) => (
